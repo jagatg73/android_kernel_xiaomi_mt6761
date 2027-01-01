@@ -87,6 +87,7 @@ static int gpu_boost_enable_perf;
 static int gpu_boost_enable_camera;
 
 void (*rsu_cpufreq_notifier_fp)(int cluster_id, unsigned long freq);
+void (*cpufreq_notifier_fp)(int cid, unsigned long freq);
 
 /* TODO: event register & dispatch */
 int fpsgo_is_enable(void)

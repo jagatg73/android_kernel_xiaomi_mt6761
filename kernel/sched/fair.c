@@ -128,6 +128,19 @@ unsigned int sysctl_sched_cfs_bandwidth_slice		= 5000UL;
  */
 unsigned int capacity_margin				= 1280;
 
+void set_capacity_margin(unsigned int margin)
+{
+	if (margin >= SCHED_CAPACITY_SCALE)
+		capacity_margin = margin;
+}
+EXPORT_SYMBOL(set_capacity_margin);
+
+unsigned int get_capacity_margin(void)
+{
+	return capacity_margin;
+}
+EXPORT_SYMBOL(get_capacity_margin);
+
 static inline void update_load_add(struct load_weight *lw, unsigned long inc)
 {
 	lw->weight += inc;

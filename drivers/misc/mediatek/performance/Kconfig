@@ -18,7 +18,7 @@ config MTK_LOAD_TRACKER
 
 config MTK_CPU_CTRL_CFP
 	tristate "CPU CTRL Ceiling-Fool-Proof"
-	depends on MTK_LOAD_TRACKER
+	depends on MTK_LOAD_TRACKER && MTK_PPM
 	help
 	  MTK_CPU_CTRL_CFP is the kernel config of CPU controller
 	  Ceiling-Fool-Proof Mechanism designed by MTK. CPU controller

@@ -56,7 +56,7 @@ endif
     export CONFIG_MTK_COMBO_WIFI_HIF=axi
     export BT_PLATFORM=connac1x
     export MTK_COMBO_CHIP=CONNAC
-    export WLAN_CHIP_ID=6768
+    export WLAN_CHIP_ID=6765
     export MTK_ANDROID_WMT=y
     export MTK_ANDROID_EMI=y
     export WIFI_IP_SET=1

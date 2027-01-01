@@ -62,6 +62,7 @@ mainaf-y  += common/lc898217afa/LC898217AFA.o
 mainaf-y  += common/lc898217afb/LC898217AFB.o
 mainaf-y  += common/lc898217afc/LC898217AFC.o
 mainaf-y  += common/lc898229af/LC898229AF.o
+mainaf-y  += common/ov5645af/OV5645AF.o
 mainaf-y  += common/lc898122af/LC898122AF.o
 mainaf-y  += common/lc898122af/OisCmd.o
 mainaf-y  += common/lc898122af/OisIni.o

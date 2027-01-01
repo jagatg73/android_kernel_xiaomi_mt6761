@@ -1544,8 +1544,13 @@ static unsigned int fbt_get_max_userlimit_freq(void)
 	if (!clus_max_idx)
 		return 100U;
 
-	for (i = 0; i < cluster_num; i++)
+	for (i = 0; i < cluster_num; i++) {
+#ifdef CONFIG_MTK_PPM
 		clus_max_idx[i] = mt_ppm_userlimit_freq_limit_by_others(i);
+#else
+		clus_max_idx[i] = 0;
+#endif
+	}
 
 	mutex_lock(&fbt_mlock);
 	for (i = 0; i < cluster_num; i++) {

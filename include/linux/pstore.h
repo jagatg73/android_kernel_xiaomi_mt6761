@@ -211,9 +211,9 @@ struct pstore_ftrace_record {
  * them here.
  */
 
-#if NR_CPUS <= 2 && defined(CONFIG_ARM_THUMB)
+#if defined(NR_CPUS) && NR_CPUS <= 2 && defined(CONFIG_ARM_THUMB)
 #define PSTORE_CPU_IN_IP 0x1
-#elif NR_CPUS <= 4 && defined(CONFIG_ARM)
+#elif defined(NR_CPUS) && NR_CPUS <= 4 && defined(CONFIG_ARM)
 #define PSTORE_CPU_IN_IP 0x3
 #endif
 

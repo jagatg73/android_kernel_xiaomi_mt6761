@@ -217,8 +217,10 @@ static void mtk_btag_pidlog_add(struct request_queue *q, struct bio *bio,
 						bio_data_dir(bio));
 			return;
 		} else if (type == BTAG_STORAGE_MMC) {
+#ifdef CONFIG_MMC_BLOCK_IO_LOG
 			mtk_btag_pidlog_add_mmc(q, pid, len,
 						bio_data_dir(bio));
+#endif
 			return;
 		}
 	}
@@ -1778,7 +1780,9 @@ static void mtk_btag_mictx_init(const char *name,
 				struct mtk_blocktag *btag,
 				struct mtk_btag_vops *vops)
 {
+#if IS_ENABLED(CONFIG_SCHED_TUNE)
 	char wq_name[sizeof("mtk_btag_uevt_00")];
+#endif
 	unsigned int boot_type;
 
 	boot_type = btag_get_boot_type();
@@ -1787,6 +1791,7 @@ static void mtk_btag_mictx_init(const char *name,
 		btag_bootdev = btag;
 		spin_lock_init(&btag->mictx.lock);
 
+#if IS_ENABLED(CONFIG_SCHED_TUNE)
 		/* Enable mictx by default for EARA-IO */
 		if (vops->earaio_enabled) {
 			if (!snprintf(wq_name, ARRAY_SIZE(wq_name),
@@ -1801,6 +1806,7 @@ static void mtk_btag_mictx_init(const char *name,
 				  mtk_btag_earaio_uevt_worker);
 			rs_index_init(btag, btag_proc_root);
 		}
+#endif
 	}
 }
 

@@ -193,7 +193,6 @@ static struct LCM_UTIL_FUNCS lcm_utils_dsidual;
 static cmdqBackupSlotHandle _h_intstat;
 static int mipi_clk_change_sta;
 static struct LCM_mipi_read_write lcm_mipi_read_write ={0};
-static struct LCM_UTIL_FUNCS *utils = NULL;
 unsigned int impendance0[2] = { 0 }; /* MIPITX_DSI_IMPENDANCE0 */
 unsigned int impendance1[2] = { 0 }; /* MIPITX_DSI_IMPENDANCE1 */
 unsigned int impendance2[2] = { 0 }; /* MIPITX_DSI_IMPENDANCE2 */
@@ -6752,10 +6751,11 @@ int ddp_dsi_build_cmdq(enum DISP_MODULE_ENUM module,
 	struct DSI_RX_DATA_REG read_data3;
 	unsigned char packet_type;
 	unsigned char buffer[30];
-	memset((void *)buffer, 0, 30);
 	int recv_data_cnt = 0;
 
 	static cmdqBackupSlotHandle hSlot[4] = {0, 0, 0, 0};
+
+	memset((void *)buffer, 0, 30);
 
 	if (module == DISP_MODULE_DSIDUAL)
 		dsi_i = 0;

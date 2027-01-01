@@ -23,6 +23,7 @@
 
 #include <linux/module.h>
 #include <linux/types.h>
+#include <linux/compat.h>
 #include <linux/mm.h>
 #include <linux/fcntl.h>
 #include <linux/socket.h>
@@ -99,7 +100,7 @@ int copy_bpf_fprog_from_user(struct sock_fprog *dst, sockptr_t src, int len)
 			return -EFAULT;
 		memset(dst, 0, sizeof(*dst));
 		dst->len = f32.len;
-		dst->filter = compat_ptr(f32.filter);
+		dst->filter = (struct sock_filter __user *)(unsigned long)f32.filter;
 	} else {
 		if (len != sizeof(*dst))
 			return -EINVAL;

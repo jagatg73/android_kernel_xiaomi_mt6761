@@ -11,22 +11,11 @@
 # GNU General Public License for more details.
 #
 
-ifeq ($(CONFIG_MTK_PPM),y)
-obj-y += cpu_ctrl.o
-else
-
-# no CONFIG_MTK_PPM but specific lagacy platform
-ifneq (,$(filter $(CONFIG_MTK_PLATFORM), "mt6761" "mt6765" "mt6768" "mt6873" "mt6885" "mt6893" "mt6771" "mt6785" "mt6853" "mt6739"))
-ifeq ($(CONFIG_MTK_GKI_COMPAT),y)
+ifneq ($(CONFIG_MTK_PPM),y)
 obj-y += cpu_ctrl_dummy.o
 else
 obj-y += cpu_ctrl.o
-endif # CONFIG_MTK_GKI_COMPAT
 
-else
-obj-y += cpu_ctrl_dummy.o
-
-endif
 endif # CONFIG_MTK_PPM
 
 ifeq ($(CONFIG_MACH_MT6893),y)
@@ -64,6 +53,8 @@ ccflags-y += \
 		-DMTK_K14_CPU_BOOST
 endif
 
+ifeq ($(CONFIG_MTK_PPM),y)
 obj-$(CONFIG_MTK_CPU_CTRL_CFP) += cpu_ctrl_cfp.o
+endif
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/base/power/include/
 ccflags-y += -I$(srctree)drivers/misc/mediatek/performance/include/

@@ -11,6 +11,7 @@
 #include <linux/slab.h>
 #include <linux/cpufreq.h>
 #include <linux/cpumask.h>
+#include "eas_ctrl_plat.h"
 
 #define TAG "[LT]"
 
@@ -91,7 +92,7 @@ static int lt_update_mask_loading(struct LT_USER_DATA *lt_data)
 	for_each_possible_cpu(cpu) {
 		if (cpumask_test_cpu(cpu, lt_data->cpu_mask)) {
 			cur_idle_time_i = get_cpu_idle_time(cpu, &cur_wall_time_i, 1);
-			if (!cpu_isolated(cpu)) {
+			if (!cpumask_test_cpu(cpu, &__cpu_isolated_mask)) {
 				cpu_idle_time += cur_idle_time_i - lt_data->prev_idle_time[cpu];
 				cpu_wall_time += cur_wall_time_i - lt_data->prev_wall_time[cpu];
 			}
@@ -115,7 +116,7 @@ static int lt_update_loading(struct LT_USER_DATA *lt_data)
 	lt_lockprove(__func__);
 	for_each_possible_cpu(cpu) {
 		cur_idle_time_i = get_cpu_idle_time(cpu, &cur_wall_time_i, 1);
-		if (!cpu_isolated(cpu)) {
+		if (!cpumask_test_cpu(cpu, &__cpu_isolated_mask)) {
 			cpu_idle_time += cur_idle_time_i - lt_data->prev_idle_time[cpu];
 			cpu_wall_time += cur_wall_time_i - lt_data->prev_wall_time[cpu];
 		}
