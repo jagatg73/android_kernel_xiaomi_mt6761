@@ -39,19 +39,23 @@ ssize_t pm_show_wakelocks(char *buf, bool show_active)
 {
 	struct rb_node *node;
 	struct wakelock *wl;
-	int len = 0;
+	char *str = buf;
+	char *end = buf + PAGE_SIZE;
 
 	mutex_lock(&wakelocks_lock);
 
 	for (node = rb_first(&wakelocks_tree); node; node = rb_next(node)) {
 		wl = rb_entry(node, struct wakelock, node);
 		if (wl->ws->active == show_active)
-			len += sysfs_emit_at(buf, len, "%s ", wl->name);
+			str += scnprintf(str, end - str, "%s ", wl->name);
 	}
-	len += sysfs_emit_at(buf, len, "\n");
+	if (str > buf)
+		str--;
+
+	str += scnprintf(str, end - str, "\n");
 
 	mutex_unlock(&wakelocks_lock);
-	return len;
+	return (str - buf);
 }
 
 #if CONFIG_PM_WAKELOCKS_LIMIT > 0
@@ -59,7 +63,7 @@ static unsigned int number_of_wakelocks;
 
 static inline bool wakelocks_limit_exceeded(void)
 {
-	return number_of_wakelocks >= CONFIG_PM_WAKELOCKS_LIMIT;
+	return number_of_wakelocks > CONFIG_PM_WAKELOCKS_LIMIT;
 }
 
 static inline void increment_wakelocks_number(void)

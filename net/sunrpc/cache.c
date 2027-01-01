@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * net/sunrpc/cache.c
  *
@@ -6,6 +5,9 @@
  * used by sunrpc clients and servers.
  *
  * Copyright (C) 2002 Neil Brown <neilb@cse.unsw.edu.au>
+ *
+ * Released under terms in GPL version 2.  See COPYING.
+ *
  */
 
 #include <linux/types.h>
@@ -108,8 +110,6 @@ struct cache_head *sunrpc_cache_lookup(struct cache_detail *detail,
 
 	hlist_add_head(&new->cache_list, head);
 	detail->entries++;
-	if (detail->nextcheck > new->expiry_time)
-		detail->nextcheck = new->expiry_time + 1;
 	cache_get(new);
 	write_unlock(&detail->hash_lock);
 
@@ -372,9 +372,10 @@ void sunrpc_destroy_cache_detail(struct cache_detail *cd)
 	list_del_init(&cd->others);
 	write_unlock(&cd->hash_lock);
 	spin_unlock(&cache_list_lock);
-	cancel_delayed_work_sync(&cache_cleaner);
-	if (!list_empty(&cache_list))
-		queue_delayed_work(system_power_efficient_wq, &cache_cleaner, 0);
+	if (list_empty(&cache_list)) {
+		/* module must be being unloaded so its safe to kill the worker */
+		cancel_delayed_work_sync(&cache_cleaner);
+	}
 }
 EXPORT_SYMBOL_GPL(sunrpc_destroy_cache_detail);
 
@@ -1614,13 +1615,11 @@ static void remove_cache_proc_entries(struct cache_detail *cd)
 	}
 }
 
+#ifdef CONFIG_PROC_FS
 static int create_cache_proc_entries(struct cache_detail *cd, struct net *net)
 {
 	struct proc_dir_entry *p;
 	struct sunrpc_net *sn;
-
-	if (!IS_ENABLED(CONFIG_PROC_FS))
-		return 0;
 
 	sn = net_generic(net, sunrpc_net_id);
 	cd->procfs = proc_mkdir(cd->name, sn->proc_net_rpc);
@@ -1649,6 +1648,12 @@ out_nomem:
 	remove_cache_proc_entries(cd);
 	return -ENOMEM;
 }
+#else /* CONFIG_PROC_FS */
+static int create_cache_proc_entries(struct cache_detail *cd, struct net *net)
+{
+	return 0;
+}
+#endif
 
 void __init cache_initialize(void)
 {

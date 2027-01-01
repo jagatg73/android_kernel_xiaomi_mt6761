@@ -428,7 +428,7 @@ static void hidp_set_timer(struct hidp_session *session)
 static void hidp_del_timer(struct hidp_session *session)
 {
 	if (session->idle_to > 0)
-		del_timer_sync(&session->timer);
+		del_timer(&session->timer);
 }
 
 static void hidp_process_report(struct hidp_session *session, int type,
@@ -528,10 +528,9 @@ static int hidp_process_data(struct hidp_session *session, struct sk_buff *skb,
 	}
 
 	if (test_bit(HIDP_WAITING_FOR_RETURN, &session->flags) &&
-	    param == session->waiting_report_type) {
+				param == session->waiting_report_type) {
 		if (session->waiting_report_number < 0 ||
-		    (skb->len &&
-		     session->waiting_report_number == skb->data[0])) {
+		    session->waiting_report_number == skb->data[0]) {
 			/* hidp_get_raw_report() is waiting on this report. */
 			session->report_return = skb;
 			done_with_skb = 0;
@@ -546,18 +545,16 @@ static int hidp_process_data(struct hidp_session *session, struct sk_buff *skb,
 static void hidp_recv_ctrl_frame(struct hidp_session *session,
 					struct sk_buff *skb)
 {
-	unsigned char type, param;
-	u8 *hdr;
+	unsigned char hdr, type, param;
 	int free_skb = 1;
 
 	BT_DBG("session %p skb %p len %d", session, skb, skb->len);
 
-	hdr = skb_pull_data(skb, 1);
-	if (!hdr)
-		goto free;
+	hdr = skb->data[0];
+	skb_pull(skb, 1);
 
-	type = *hdr & HIDP_HEADER_TRANS_MASK;
-	param = *hdr & HIDP_HEADER_PARAM_MASK;
+	type = hdr & HIDP_HEADER_TRANS_MASK;
+	param = hdr & HIDP_HEADER_PARAM_MASK;
 
 	switch (type) {
 	case HIDP_TRANS_HANDSHAKE:
@@ -578,7 +575,6 @@ static void hidp_recv_ctrl_frame(struct hidp_session *session,
 		break;
 	}
 
-free:
 	if (free_skb)
 		kfree_skb(skb);
 }
@@ -586,15 +582,14 @@ free:
 static void hidp_recv_intr_frame(struct hidp_session *session,
 				struct sk_buff *skb)
 {
-	u8 *hdr;
+	unsigned char hdr;
 
 	BT_DBG("session %p skb %p len %d", session, skb, skb->len);
 
-	hdr = skb_pull_data(skb, 1);
-	if (!hdr)
-		goto free;
+	hdr = skb->data[0];
+	skb_pull(skb, 1);
 
-	if (*hdr == (HIDP_TRANS_DATA | HIDP_DATA_RTYPE_INPUT)) {
+	if (hdr == (HIDP_TRANS_DATA | HIDP_DATA_RTYPE_INPUT)) {
 		hidp_set_timer(session);
 
 		if (session->input)
@@ -606,10 +601,9 @@ static void hidp_recv_intr_frame(struct hidp_session *session,
 			BT_DBG("report len %d", skb->len);
 		}
 	} else {
-		BT_DBG("Unsupported protocol header 0x%02x", *hdr);
+		BT_DBG("Unsupported protocol header 0x%02x", hdr);
 	}
 
-free:
 	kfree_skb(skb);
 }
 
@@ -988,8 +982,7 @@ static void session_free(struct kref *ref)
 	skb_queue_purge(&session->intr_transmit);
 	fput(session->intr_sock->file);
 	fput(session->ctrl_sock->file);
-	if (session->conn)
-		l2cap_conn_put(session->conn);
+	l2cap_conn_put(session->conn);
 	kfree(session);
 }
 
@@ -1163,15 +1156,6 @@ static void hidp_session_remove(struct l2cap_conn *conn,
 
 	down_write(&hidp_session_sem);
 
-	/* Drop L2CAP reference immediately to indicate that
-	 * l2cap_unregister_user() shall not be called as it is already
-	 * considered removed.
-	 */
-	if (session->conn) {
-		l2cap_conn_put(session->conn);
-		session->conn = NULL;
-	}
-
 	hidp_session_terminate(session);
 
 	cancel_work_sync(&session->dev_init);
@@ -1298,7 +1282,7 @@ static int hidp_session_thread(void *arg)
 
 	/* cleanup runtime environment */
 	remove_wait_queue(sk_sleep(session->intr_sock->sk), &intr_wait);
-	remove_wait_queue(sk_sleep(session->ctrl_sock->sk), &ctrl_wait);
+	remove_wait_queue(sk_sleep(session->intr_sock->sk), &ctrl_wait);
 	wake_up_interruptible(&session->report_queue);
 	hidp_del_timer(session);
 
@@ -1310,9 +1294,7 @@ static int hidp_session_thread(void *arg)
 	 * Instead, this call has the same semantics as if user-space tried to
 	 * delete the session.
 	 */
-	if (session->conn)
-		l2cap_unregister_user(session->conn, &session->user);
-
+	l2cap_unregister_user(session->conn, &session->user);
 	hidp_session_put(session);
 
 	module_put_and_exit(0);

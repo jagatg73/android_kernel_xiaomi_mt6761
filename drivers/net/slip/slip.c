@@ -471,7 +471,7 @@ static void sl_tx_timeout(struct net_device *dev)
 	spin_lock(&sl->lock);
 
 	if (netif_queue_stopped(dev)) {
-		if (!netif_running(dev) || !sl->tty)
+		if (!netif_running(dev))
 			goto out;
 
 		/* May be we must check transmitter timeout here ?
@@ -630,15 +630,9 @@ static void sl_uninit(struct net_device *dev)
 	struct slip *sl = netdev_priv(dev);
 
 	sl_free_bufs(sl);
-	/* Drop the slip_devs[] entry here rather than from the destructor:
-	 * ndo_uninit runs under RTNL, so it cannot race sl_sync().
-	 */
-	slip_devs[dev->base_addr] = NULL;
 }
 
-/* Only for the slip_open() error path: register_netdevice() can fail before
- * ndo_init, and then ndo_uninit is not called either.
- */
+/* Hook the destructor so we can free slip devices at the right point in time */
 static void sl_free_netdev(struct net_device *dev)
 {
 	int i = dev->base_addr;
@@ -665,6 +659,7 @@ static void sl_setup(struct net_device *dev)
 {
 	dev->netdev_ops		= &sl_netdev_ops;
 	dev->needs_free_netdev	= true;
+	dev->priv_destructor	= sl_free_netdev;
 
 	dev->hard_header_len	= 0;
 	dev->addr_len		= 0;
@@ -700,8 +695,6 @@ static void slip_receive_buf(struct tty_struct *tty, const unsigned char *cp,
 	if (!sl || sl->magic != SLIP_MAGIC || !netif_running(sl->dev))
 		return;
 
-	spin_lock_bh(&sl->lock);
-
 	/* Read the characters out of the buffer */
 	while (count--) {
 		if (fp && *fp++) {
@@ -717,8 +710,6 @@ static void slip_receive_buf(struct tty_struct *tty, const unsigned char *cp,
 #endif
 			slip_unesc(sl, *cp++);
 	}
-
-	spin_unlock_bh(&sl->lock);
 }
 
 /************************************
@@ -915,7 +906,7 @@ static void slip_close(struct tty_struct *tty)
 #endif
 	/* Flush network side */
 	unregister_netdev(sl->dev);
-	/* sl_uninit() has dropped the slip_devs[] entry by now */
+	/* This will complete via sl_free_netdev */
 }
 
 static int slip_hangup(struct tty_struct *tty)

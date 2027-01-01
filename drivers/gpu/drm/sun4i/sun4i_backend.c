@@ -644,7 +644,7 @@ static int sun4i_backend_init_sat(struct device *dev) {
 	ret = clk_prepare_enable(backend->sat_clk);
 	if (ret) {
 		dev_err(dev, "Couldn't enable the SAT clock\n");
-		goto err_assert_reset;
+		return ret;
 	}
 
 	return 0;
@@ -831,8 +831,7 @@ static int sun4i_backend_bind(struct device *dev, struct device *master,
 						     &sun4i_backend_regmap_config);
 	if (IS_ERR(backend->engine.regs)) {
 		dev_err(dev, "Couldn't create the backend regmap\n");
-		ret = PTR_ERR(backend->engine.regs);
-		goto err_disable_ram_clk;
+		return PTR_ERR(backend->engine.regs);
 	}
 
 	list_add_tail(&backend->engine.list, &drv->engine_list);

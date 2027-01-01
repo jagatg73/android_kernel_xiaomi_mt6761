@@ -37,15 +37,6 @@
 #include <net/sctp/sm.h>
 #include <net/sctp/stream_sched.h>
 
-#define SCTP_STRRESET_MASK(type) \
-	BIT(ntohs(type) - ntohs(SCTP_PARAM_RESET_OUT_REQUEST))
-#define SCTP_STRRESET_TEST(asoc, type) \
-	((asoc)->strreset_outstanding & SCTP_STRRESET_MASK(type))
-#define SCTP_STRRESET_SET(asoc, type) \
-	((asoc)->strreset_outstanding |= SCTP_STRRESET_MASK(type))
-#define SCTP_STRRESET_CLEAR(asoc, type) \
-	((asoc)->strreset_outstanding &= ~SCTP_STRRESET_MASK(type))
-
 static struct flex_array *fa_alloc(size_t elem_size, size_t elem_count,
 				   gfp_t gfp)
 {
@@ -414,8 +405,7 @@ int sctp_send_reset_streams(struct sctp_association *asoc,
 					goto out;
 
 			param_len += str_nums * sizeof(__u16) +
-				     (out ? sizeof(struct sctp_strreset_inreq)
-					  : sizeof(struct sctp_strreset_outreq));
+				     sizeof(struct sctp_strreset_inreq);
 		}
 
 		if (param_len > SCTP_MAX_CHUNK_LEN -
@@ -478,10 +468,7 @@ int sctp_send_reset_streams(struct sctp_association *asoc,
 		goto out;
 	}
 
-	if (out)
-		SCTP_STRRESET_SET(asoc, SCTP_PARAM_RESET_OUT_REQUEST);
-	if (in)
-		SCTP_STRRESET_SET(asoc, SCTP_PARAM_RESET_IN_REQUEST);
+	asoc->strreset_outstanding = out + in;
 
 out:
 	return retval;
@@ -526,7 +513,7 @@ int sctp_send_reset_assoc(struct sctp_association *asoc)
 		return retval;
 	}
 
-	SCTP_STRRESET_SET(asoc, SCTP_PARAM_RESET_TSN_REQUEST);
+	asoc->strreset_outstanding = 1;
 
 	return 0;
 }
@@ -585,10 +572,7 @@ int sctp_send_add_streams(struct sctp_association *asoc,
 
 	stream->outcnt = outcnt;
 
-	if (out)
-		SCTP_STRRESET_SET(asoc, SCTP_PARAM_RESET_ADD_OUT_STREAMS);
-	if (in)
-		SCTP_STRRESET_SET(asoc, SCTP_PARAM_RESET_ADD_IN_STREAMS);
+	asoc->strreset_outstanding = !!out + !!in;
 
 out:
 	return retval;
@@ -596,13 +580,13 @@ out:
 
 static struct sctp_paramhdr *sctp_chunk_lookup_strreset_param(
 			struct sctp_association *asoc, __be32 resp_seq,
-			__be16 type, bool match_seq)
+			__be16 type)
 {
 	struct sctp_chunk *chunk = asoc->strreset_chunk;
 	struct sctp_reconf_chunk *hdr;
 	union sctp_params param;
 
-	if (!chunk || !chunk->transport)
+	if (!chunk)
 		return NULL;
 
 	hdr = (struct sctp_reconf_chunk *)chunk->chunk_hdr;
@@ -613,7 +597,7 @@ static struct sctp_paramhdr *sctp_chunk_lookup_strreset_param(
 		 */
 		struct sctp_strreset_tsnreq *req = param.v;
 
-		if ((!match_seq || req->request_seq == resp_seq) &&
+		if ((!resp_seq || req->request_seq == resp_seq) &&
 		    (!type || type == req->param_hdr.type))
 			return param.v;
 	}
@@ -678,14 +662,13 @@ struct sctp_chunk *sctp_process_strreset_outreq(
 	if (asoc->strreset_chunk) {
 		if (!sctp_chunk_lookup_strreset_param(
 				asoc, outreq->response_seq,
-				SCTP_PARAM_RESET_IN_REQUEST, true) ||
-		    !SCTP_STRRESET_TEST(asoc, SCTP_PARAM_RESET_IN_REQUEST)) {
+				SCTP_PARAM_RESET_IN_REQUEST)) {
 			/* same process with outstanding isn't 0 */
 			result = SCTP_STRRESET_ERR_IN_PROGRESS;
 			goto out;
 		}
 
-		SCTP_STRRESET_CLEAR(asoc, SCTP_PARAM_RESET_IN_REQUEST);
+		asoc->strreset_outstanding--;
 		asoc->strreset_outseq++;
 
 		if (!asoc->strreset_outstanding) {
@@ -755,9 +738,6 @@ struct sctp_chunk *sctp_process_strreset_inreq(
 
 	nums = (ntohs(param.p->length) - sizeof(*inreq)) / sizeof(__u16);
 	str_p = inreq->list_of_streams;
-	if (nums * sizeof(__u16) + sizeof(struct sctp_strreset_outreq) >
-	    SCTP_MAX_CHUNK_LEN - sizeof(struct sctp_reconf_chunk))
-		goto out;
 	for (i = 0; i < nums; i++) {
 		if (ntohs(str_p[i]) >= stream->outcnt) {
 			result = SCTP_STRRESET_ERR_WRONG_SSN;
@@ -784,7 +764,7 @@ struct sctp_chunk *sctp_process_strreset_inreq(
 			SCTP_SO(stream, i)->state = SCTP_STREAM_CLOSED;
 
 	asoc->strreset_chunk = chunk;
-	SCTP_STRRESET_SET(asoc, SCTP_PARAM_RESET_OUT_REQUEST);
+	asoc->strreset_outstanding = 1;
 	sctp_chunk_hold(asoc->strreset_chunk);
 
 	result = SCTP_STRRESET_PERFORMED;
@@ -854,7 +834,7 @@ struct sctp_chunk *sctp_process_strreset_tsnreq(
 	 *     value SHOULD be the smallest TSN not acknowledged by the
 	 *     receiver of the request plus 2^31.
 	 */
-	init_tsn = sctp_tsnmap_get_ctsn(&asoc->peer.tsn_map) + (1U << 31);
+	init_tsn = sctp_tsnmap_get_ctsn(&asoc->peer.tsn_map) + (1 << 31);
 	sctp_tsnmap_init(&asoc->peer.tsn_map, SCTP_TSN_MAP_INITIAL,
 			 init_tsn, GFP_ATOMIC);
 
@@ -931,14 +911,13 @@ struct sctp_chunk *sctp_process_strreset_addstrm_out(
 
 	if (asoc->strreset_chunk) {
 		if (!sctp_chunk_lookup_strreset_param(
-			asoc, 0, SCTP_PARAM_RESET_ADD_IN_STREAMS, false) ||
-		    !SCTP_STRRESET_TEST(asoc, SCTP_PARAM_RESET_ADD_IN_STREAMS)) {
+			asoc, 0, SCTP_PARAM_RESET_ADD_IN_STREAMS)) {
 			/* same process with outstanding isn't 0 */
 			result = SCTP_STRRESET_ERR_IN_PROGRESS;
 			goto out;
 		}
 
-		SCTP_STRRESET_CLEAR(asoc, SCTP_PARAM_RESET_ADD_IN_STREAMS);
+		asoc->strreset_outstanding--;
 		asoc->strreset_outseq++;
 
 		if (!asoc->strreset_outstanding) {
@@ -1015,7 +994,7 @@ struct sctp_chunk *sctp_process_strreset_addstrm_in(
 		goto out;
 
 	asoc->strreset_chunk = chunk;
-	SCTP_STRRESET_SET(asoc, SCTP_PARAM_RESET_ADD_OUT_STREAMS);
+	asoc->strreset_outstanding = 1;
 	sctp_chunk_hold(asoc->strreset_chunk);
 
 	stream->outcnt = outcnt;
@@ -1043,9 +1022,8 @@ struct sctp_chunk *sctp_process_strreset_resp(
 	struct sctp_paramhdr *req;
 	__u32 result;
 
-	req = sctp_chunk_lookup_strreset_param(asoc, resp->response_seq, 0,
-					       true);
-	if (!req || !SCTP_STRRESET_TEST(asoc, req->type))
+	req = sctp_chunk_lookup_strreset_param(asoc, resp->response_seq, 0);
+	if (!req)
 		return NULL;
 
 	result = ntohl(resp->result);
@@ -1159,7 +1137,6 @@ struct sctp_chunk *sctp_process_strreset_resp(
 			stsn, rtsn, GFP_ATOMIC);
 	} else if (req->type == SCTP_PARAM_RESET_ADD_OUT_STREAMS) {
 		struct sctp_strreset_addstrm *addstrm;
-		const struct sctp_sched_ops *sched;
 		__u16 number;
 
 		addstrm = (struct sctp_strreset_addstrm *)req;
@@ -1170,10 +1147,7 @@ struct sctp_chunk *sctp_process_strreset_resp(
 			for (i = number; i < stream->outcnt; i++)
 				SCTP_SO(stream, i)->state = SCTP_STREAM_OPEN;
 		} else {
-			sched = sctp_sched_ops_from_stream(stream);
-			sched->unsched_all(stream);
-			sctp_stream_outq_migrate(stream, NULL, number);
-			sched->sched_all(stream);
+			sctp_stream_shrink_out(stream, number);
 			stream->outcnt = number;
 		}
 
@@ -1195,7 +1169,7 @@ struct sctp_chunk *sctp_process_strreset_resp(
 			nums, 0, GFP_ATOMIC);
 	}
 
-	SCTP_STRRESET_CLEAR(asoc, req->type);
+	asoc->strreset_outstanding--;
 	asoc->strreset_outseq++;
 
 	/* remove everything for this reconf request */

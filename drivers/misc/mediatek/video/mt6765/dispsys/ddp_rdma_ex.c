@@ -1022,7 +1022,6 @@ int rdma_clock_on(enum DISP_MODULE_ENUM module, void *handle)
 
 int rdma_clock_off(enum DISP_MODULE_ENUM module, void *handle)
 {
-	DISPCHECK("%s clock_off\n", ddp_get_module_name(module));
 	ddp_clk_disable_unprepare(ddp_get_module_clk_id(module));
 	return 0;
 }
@@ -1503,9 +1502,10 @@ int rdma_ioctl(enum DISP_MODULE_ENUM module, void *cmdq_handle,
 	enum DDP_IOCTL_NAME ioctl_cmd, void *params)
 {
 	int ret = 0;
+	enum DDP_IOCTL_NAME ioctl = ioctl_cmd;
 	unsigned int idx = rdma_index(module);
 
-	switch (ioctl_cmd) {
+	switch (ioctl) {
 	case DDP_RDMA_GOLDEN_SETTING:
 	{
 		struct disp_ddp_path_config *pConfig;
@@ -1563,6 +1563,7 @@ struct DDP_MODULE_DRIVER ddp_driver_rdma = {
 	.build_cmdq = rdma_build_cmdq,
 	.set_lcm_utils = NULL,
 	.enable_irq = rdma_enable_irq,
-	.ioctl = rdma_ioctl,
+	.ioctl = (int (*)(enum DISP_MODULE_ENUM, void *,
+		enum DDP_IOCTL_NAME, void *))rdma_ioctl,
 	.switch_to_nonsec = NULL,
 };

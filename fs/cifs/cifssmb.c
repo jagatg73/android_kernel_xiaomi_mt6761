@@ -1767,10 +1767,8 @@ CIFSSMBRead(const unsigned int xid, struct cifs_io_parms *io_parms,
 	pSMB->hdr.PidHigh = cpu_to_le16((__u16)(pid >> 16));
 
 	/* tcon and ses pointer are checked in smb_init */
-	if (!tcon->ses->server) {
-		cifs_small_buf_release(pSMB);
+	if (tcon->ses->server == NULL)
 		return -ECONNABORTED;
-	}
 
 	pSMB->AndXCommand = 0xFF;       /* none */
 	pSMB->Fid = netfid;
@@ -1882,10 +1880,8 @@ CIFSSMBWrite(const unsigned int xid, struct cifs_io_parms *io_parms,
 	pSMB->hdr.PidHigh = cpu_to_le16((__u16)(pid >> 16));
 
 	/* tcon and ses pointer are checked in smb_init */
-	if (!tcon->ses->server) {
-		cifs_buf_release(pSMB);
+	if (tcon->ses->server == NULL)
 		return -ECONNABORTED;
-	}
 
 	pSMB->AndXCommand = 0xFF;	/* none */
 	pSMB->Fid = netfid;
@@ -2309,10 +2305,8 @@ CIFSSMBWrite2(const unsigned int xid, struct cifs_io_parms *io_parms,
 	pSMB->hdr.PidHigh = cpu_to_le16((__u16)(pid >> 16));
 
 	/* tcon and ses pointer are checked in smb_init */
-	if (!tcon->ses->server) {
-		cifs_small_buf_release(pSMB);
+	if (tcon->ses->server == NULL)
 		return -ECONNABORTED;
-	}
 
 	pSMB->AndXCommand = 0xFF;	/* none */
 	pSMB->Fid = netfid;
@@ -4901,13 +4895,8 @@ CIFSGetDFSRefer(const unsigned int xid, struct cifs_ses *ses,
 		return -ENODEV;
 
 getDFSRetry:
-	/*
-	 * Use smb_init_no_reconnect() instead of smb_init() as
-	 * CIFSGetDFSRefer() may be called from cifs_reconnect_tcon() and thus
-	 * causing an infinite recursion.
-	 */
-	rc = smb_init_no_reconnect(SMB_COM_TRANSACTION2, 15, ses->tcon_ipc,
-				   (void **)&pSMB, (void **)&pSMBr);
+	rc = smb_init(SMB_COM_TRANSACTION2, 15, ses->tcon_ipc, (void **) &pSMB,
+		      (void **) &pSMBr);
 	if (rc)
 		return rc;
 

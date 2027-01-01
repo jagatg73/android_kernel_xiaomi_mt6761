@@ -48,8 +48,6 @@ static int ext_id_tuning(struct drm_device *dev,
 static unsigned int roll_gpu_for_idle;
 static int g_emi_bound_table[HRT_LEVEL_NUM];
 
-static DEFINE_MUTEX(layering_info_lock);
-
 #if defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6833) || \
 	defined(CONFIG_MACH_MT6877)
 #define RSZ_TILE_LENGTH 1088
@@ -58,7 +56,6 @@ static DEFINE_MUTEX(layering_info_lock);
 #endif
 #define RSZ_IN_MAX_HEIGHT 4096
 #define DISP_RSZ_LAYER_NUM 2
-#define DISP_LAYER_RULE_MAX_NUM 1024
 
 static struct {
 	enum LYE_HELPER_OPT opt;
@@ -485,26 +482,26 @@ static void dump_disp_info(struct drm_mtk_layering_info *disp_info,
 
 static void dump_disp_trace(struct drm_mtk_layering_info *disp_info)
 {
-#define LEN 1000
 	int i, j;
 	struct drm_mtk_layer_config *c;
-	char msg[LEN];
+	const int len = 1000;
+	char msg[len];
 	int n = 0;
 
 	for (i = 0; i < HRT_TYPE_NUM; i++) {
 		if (disp_info->layer_num[i] <= 0)
 			continue;
 
-		n = snprintf(msg, LEN, "D%d,ovp:%d,dal:%d,LN:%d,G(%d,%d)",
+		n = snprintf(msg, len, "D%d,ovp:%d,dal:%d,LN:%d,G(%d,%d)",
 			     i, disp_info->hrt_weight, l_rule_info->dal_enable,
 			     disp_info->layer_num[i], disp_info->gles_head[i],
 			     disp_info->gles_tail[i]);
 
 		for (j = 0; j < disp_info->layer_num[i]; j++) {
-			if (n >= LEN)
+			if (n >= len)
 				break;
 			c = &disp_info->input_config[i][j];
-			n += snprintf(msg + n, LEN - n,
+			n += snprintf(msg + n, len - n,
 				      "|L%d->%d(%u,%u,%ux%u),f:0x%x,c:%d",
 				      j, c->ovl_id, c->dst_offset_x,
 				      c->dst_offset_y, c->dst_width,
@@ -754,8 +751,6 @@ static int rollback_to_GPU(struct drm_mtk_layering_info *info, int disp,
 	for (i = info->gles_head[disp]; i <= info->gles_tail[disp]; i++) {
 		l_info = &info->input_config[disp][i];
 		l_info->ext_sel_layer = -1;
-		if (mtk_has_layer_cap(l_info, MTK_DISP_RSZ_LAYER))
-			l_info->layer_caps &= ~MTK_DISP_RSZ_LAYER;
 	}
 
 	if (info->gles_tail[disp] + 1 < info->layer_num[disp]) {
@@ -773,39 +768,15 @@ static bool unset_disp_rsz_attr(struct drm_mtk_layering_info *disp_info,
 {
 	struct drm_mtk_layer_config *c =
 		&disp_info->input_config[disp_idx][HRT_PRIMARY];
-	int i;
 
-	if (l_rule_info->addon_scn[HRT_PRIMARY] != ONE_SCALING ||
-	    !mtk_has_layer_cap(c, MTK_DISP_RSZ_LAYER))
-		return false;
-
-	if (mtk_has_layer_cap(c, MTK_MDP_RSZ_LAYER)) {
+	if (l_rule_info->addon_scn[HRT_PRIMARY] == ONE_SCALING &&
+	    mtk_has_layer_cap(c, MTK_MDP_RSZ_LAYER) &&
+	    mtk_has_layer_cap(c, MTK_DISP_RSZ_LAYER)) {
 		c->layer_caps &= ~MTK_DISP_RSZ_LAYER;
 		l_rule_info->addon_scn[HRT_PRIMARY] = NONE;
 		return true;
 	}
-
-	/*
-	 * RPO costs an OVL layer, so with too many layers the topmost
-	 * (usually animating) ones get rolled back to GPU every frame.
-	 * Compose the resized bottom layer (usually the static wallpaper)
-	 * with GPU instead, as long as the GLES range stays contiguous.
-	 */
-	if (disp_info->gles_head[disp_idx] > 1)
-		return false;
-
-	mtk_rollback_resize_layer_to_GPU_range(disp_info, disp_idx, 0, 0);
-	if (disp_info->gles_head[disp_idx] != 0)
-		return false;
-
-	for (i = 1; i < disp_info->layer_num[disp_idx]; i++) {
-		if (disp_info->input_config[disp_idx][i].ext_sel_layer == 0)
-			disp_info->input_config[disp_idx][i].ext_sel_layer = -1;
-	}
-
-	c->layer_caps &= ~MTK_DISP_RSZ_LAYER;
-	l_rule_info->addon_scn[HRT_PRIMARY] = NONE;
-	return true;
+	return false;
 }
 
 static int _filter_by_ovl_cnt(struct drm_device *dev,
@@ -1647,15 +1618,11 @@ static int mtk_lye_get_lye_id(int disp_idx, struct drm_device *drm_dev,
 	return get_phy_ovl_index(drm_dev, disp_idx, layer_map_idx);
 }
 
-static void clear_layer(struct drm_mtk_layering_info *disp_info,
-			struct drm_device *drm_dev)
+static void clear_layer(struct drm_mtk_layering_info *disp_info)
 {
 	int di = 0;
 	int i = 0;
 	struct drm_mtk_layer_config *c;
-	struct drm_crtc *crtc;
-	struct mtk_drm_crtc *mtk_crtc;
-	int is_dual_pipe = 0;
 
 	if (!get_layering_opt(LYE_OPT_CLEAR_LAYER))
 		return;
@@ -1695,23 +1662,10 @@ static void clear_layer(struct drm_mtk_layering_info *disp_info,
 		else
 			c->layer_caps |= MTK_DISP_CLIENT_CLEAR_LAYER;
 
-		if (di == 0) {
-			drm_for_each_crtc(crtc, drm_dev)
-				if (drm_crtc_index(crtc) == 0)
-					break;
-			if (crtc) {
-				mtk_crtc = to_mtk_crtc(crtc);
-				is_dual_pipe = mtk_crtc->is_dual_pipe;
-			}
-		}
-
-		/* Clear layer with RPO should check more condition
-		 * since dual pipe enable
-		 */
-		if (!is_dual_pipe && (c->src_width < c->dst_width &&
-			c->src_height < c->dst_height) &&
-			get_layering_opt(LYE_OPT_RPO) &&
-			top < disp_info->gles_tail[di]) {
+		if ((c->src_width < c->dst_width &&
+		     c->src_height < c->dst_height) &&
+		     get_layering_opt(LYE_OPT_RPO) &&
+		    top < disp_info->gles_tail[di]) {
 			c->layer_caps |= MTK_DISP_RSZ_LAYER;
 			l_rule_info->addon_scn[di] = ONE_SCALING;
 		} else {
@@ -1834,30 +1788,9 @@ static int _dispatch_lye_blob_idx(struct drm_mtk_layering_info *disp_info,
 	return 0;
 }
 
-static inline int get_scale_cnt(struct drm_mtk_layering_info *disp_info)
-{
-	int disp_idx, scale_cnt = 0;
-
-	for (disp_idx = 0; disp_idx < HRT_TYPE_NUM; disp_idx++) {
-		struct drm_mtk_layer_config *c;
-		int i = 0;
-
-		if (disp_info->layer_num[disp_idx] <= 0)
-			continue;
-
-		/* check exist clear layer */
-		for (i = 0; i < disp_info->layer_num[disp_idx]; i++) {
-			c = &disp_info->input_config[disp_idx][i];
-			if (mtk_has_layer_cap(c, MTK_DISP_RSZ_LAYER))
-				scale_cnt++;
-		}
-	}
-
-	return scale_cnt;
-}
-
-static int dispatch_gles_range(struct drm_mtk_layering_info *disp_info,
-			struct drm_device *drm_dev)
+static int dispatch_ovl_id(struct drm_mtk_layering_info *disp_info,
+			   struct mtk_drm_lyeblob_ids *lyeblob_ids,
+			   struct drm_device *drm_dev)
 {
 	int disp_idx;
 	bool no_disp = true;
@@ -1885,8 +1818,6 @@ static int dispatch_gles_range(struct drm_mtk_layering_info *disp_info,
 
 		hrt_disp_num--;
 		for (disp_idx = HRT_TYPE_NUM - 1; disp_idx >= 0; disp_idx--) {
-			if (disp_info->layer_num[disp_idx] <= 0)
-				continue;
 			if (!has_hrt_limit(disp_info, disp_idx))
 				continue;
 			valid_ovl_cnt =
@@ -1902,28 +1833,7 @@ static int dispatch_gles_range(struct drm_mtk_layering_info *disp_info,
 		disp_info->hrt_weight = max_ovl_cnt * 2 / HRT_UINT_WEIGHT;
 	}
 
-	clear_layer(disp_info, drm_dev);
-
-	return 0;
-}
-
-static int dispatch_ovl_id(struct drm_mtk_layering_info *disp_info,
-			   struct mtk_drm_lyeblob_ids *lyeblob_ids,
-			   struct drm_device *drm_dev)
-{
-	bool no_disp = true;
-	int disp_idx;
-
-	for (disp_idx = 0; disp_idx < HRT_TYPE_NUM; disp_idx++)
-		if (disp_info->layer_num[disp_idx] > 0) {
-			no_disp = false;
-			break;
-		}
-
-	if (no_disp) {
-		DDPINFO("There is no disp need dispatch\n");
-		return 0;
-	}
+	clear_layer(disp_info);
 
 	/* Dispatch OVL id */
 	for (disp_idx = 0; disp_idx < HRT_TYPE_NUM; disp_idx++) {
@@ -1936,7 +1846,6 @@ static int dispatch_ovl_id(struct drm_mtk_layering_info *disp_info,
 		if (disp_info->layer_num[disp_idx] <= 0)
 			continue;
 
-		/* check exist clear layer */
 		for (i = 0; i < disp_info->layer_num[disp_idx]; i++) {
 			c = &disp_info->input_config[disp_idx][i];
 			if (mtk_has_layer_cap(c, MTK_DISP_CLIENT_CLEAR_LAYER)) {
@@ -2000,53 +1909,69 @@ static int check_layering_result(struct drm_mtk_layering_info *info)
 
 static int check_disp_info(struct drm_mtk_layering_info *disp_info)
 {
-	int disp_idx;
+	int disp_idx = 0;
+	int ghead = -1;
+	int gtail = -1;
+	int layer_num = 0;
+	int i;
 
 	if (disp_info == NULL) {
 		DDPPR_ERR("[HRT]disp_info is empty\n");
 		return -1;
 	}
 
-	for (disp_idx = 0; disp_idx < HRT_TYPE_NUM; disp_idx++) {
-		int mode = disp_info->disp_mode[disp_idx];
-		int ghead = disp_info->gles_head[disp_idx];
-		int gtail = disp_info->gles_tail[disp_idx];
-		int layer_num = disp_info->layer_num[disp_idx];
+	for (i = 0; i < 3; i++) {
+		int mode = disp_info->disp_mode[i];
+		layer_num = disp_info->layer_num[i];
 
 		if (mode < 0 || mode >= MTK_DRM_SESSION_NUM) {
-			DDPPR_ERR("[HRT] disp_idx %d, invalid mode %d\n", disp_idx, mode);
+			DDPPR_ERR("[HRT] i %d, invalid mode %d\n", i, mode);
 			return -1;
 		}
 
 		if (layer_num < 0) {
-			DDPPR_ERR("[HRT] disp_idx %d, invalid layer num %d\n", disp_idx, layer_num);
-			return -1;
-		}
-
-		if (layer_num > 0 && disp_info->input_config[disp_idx] == NULL) {
-			DDPPR_ERR("[HRT] input config is empty, disp:%d, l_num:%d\n", disp_idx,
-				  layer_num);
-			return -1;
-		}
-
-		if ((ghead < 0 && gtail >= 0) || (gtail < 0 && ghead >= 0) || (gtail < ghead) ||
-		    (layer_num > 0 && gtail >= layer_num)) {
-			DDPPR_ERR("[HRT] gles invalid, disp:%d, head:%d, tail:%d\n", disp_idx,
-				  disp_info->gles_head[disp_idx], disp_info->gles_tail[disp_idx]);
+			DDPPR_ERR("[HRT] i %d, invalid layer num %d\n",
+				  i, layer_num);
 			return -1;
 		}
 	}
 
 	/* these are set by kernel, should be 0 */
 	if (disp_info->res_idx || disp_info->hrt_weight || disp_info->hrt_idx) {
-		DDPPR_ERR("[HRT] fail, res_idx %d, hrt_weight %u, hrt_idx %u\n", disp_info->res_idx,
-			  disp_info->hrt_weight, disp_info->hrt_idx);
+		DDPPR_ERR("[HRT] fail, res_idx %d, hrt_weight %u, hrt_idx %u\n",
+			  disp_info->res_idx,
+			  disp_info->hrt_weight,
+			  disp_info->hrt_idx);
 		return -1;
+	}
+
+	for (disp_idx = 0; disp_idx < HRT_TYPE_NUM; disp_idx++) {
+		layer_num = disp_info->layer_num[disp_idx];
+		if (layer_num > 0 &&
+		    disp_info->input_config[disp_idx] == NULL) {
+			DDPPR_ERR(
+				"[HRT]input config is empty,disp:%d,l_num:%d\n",
+				disp_idx, layer_num);
+			return -1;
+		}
+
+		ghead = disp_info->gles_head[disp_idx];
+		gtail = disp_info->gles_tail[disp_idx];
+		if ((!((ghead == -1) && (gtail == -1)) &&
+			!((ghead >= 0) && (gtail >= 0))) ||
+			(ghead >= layer_num) ||
+			(gtail >= layer_num) ||
+			(ghead > gtail)) {
+			//dump_disp_info(disp_info, DISP_DEBUG_LEVEL_ERR);
+			DDPPR_ERR("[HRT]gles invalid,disp:%d,head:%d,tail:%d\n",
+				  disp_idx, disp_info->gles_head[disp_idx],
+				  disp_info->gles_tail[disp_idx]);
+			return -1;
+		}
 	}
 
 	return 0;
 }
-
 
 static int
 _copy_layer_info_from_disp(struct drm_mtk_layering_info *disp_info_user,
@@ -2096,19 +2021,14 @@ static int set_disp_info(struct drm_mtk_layering_info *disp_info_user,
 {
 	int i;
 
-	mutex_lock(&layering_info_lock);
 	memcpy(&layering_info, disp_info_user,
 		sizeof(struct drm_mtk_layering_info));
 
-	for (i = 0; i < HRT_TYPE_NUM; i++) {
-		if (_copy_layer_info_from_disp(disp_info_user, debug_mode, i)) {
-			mutex_unlock(&layering_info_lock);
+	for (i = 0; i < HRT_TYPE_NUM; i++)
+		if (_copy_layer_info_from_disp(disp_info_user, debug_mode, i))
 			return -EFAULT;
-		}
-	}
 
 	memset(l_rule_info->addon_scn, 0x0, sizeof(l_rule_info->addon_scn));
-	mutex_unlock(&layering_info_lock);
 	return 0;
 }
 
@@ -2120,8 +2040,7 @@ _copy_layer_info_by_disp(struct drm_mtk_layering_info *disp_info_user,
 	unsigned long int layer_size = 0;
 	int ret = 0;
 
-	if (l_info->layer_num[disp_idx] <= 0 ||
-			l_info->layer_num[disp_idx] > DISP_LAYER_RULE_MAX_NUM) {
+	if (l_info->layer_num[disp_idx] <= 0) {
 		/* direct skip */
 		return -EFAULT;
 	}
@@ -2774,12 +2693,6 @@ static int layering_rule_start(struct drm_mtk_layering_info *disp_info_user,
 
 	lyeblob_ids = kzalloc(sizeof(struct mtk_drm_lyeblob_ids), GFP_KERNEL);
 
-	dispatch_gles_range(&layering_info, dev);
-
-	/* adjust scenario after dispatch gles range */
-	scale_num = get_scale_cnt(&layering_info);
-	l_rule_ops->scenario_decision(scn_decision_flag, scale_num);
-
 	ret = dispatch_ovl_id(&layering_info, lyeblob_ids, dev);
 
 	check_layering_result(&layering_info);
@@ -3234,23 +3147,19 @@ int mtk_layering_rule_ioctl(struct drm_device *dev, void *data,
 
 #if IS_ENABLED(CONFIG_COMPAT)
 struct drm_mtk_layering_info_32 {
-	compat_uptr_t input_config[LYE_CRTC];
-	int disp_mode[LYE_CRTC];
+	compat_uptr_t input_config[3];
+	int disp_mode[3];
 	/* index of crtc display mode including resolution, fps... */
-	int disp_mode_idx[LYE_CRTC];
-	int layer_num[LYE_CRTC];
-	int gles_head[LYE_CRTC];
-	int gles_tail[LYE_CRTC];
+	int disp_mode_idx[3];
+	int layer_num[3];
+	int gles_head[3];
+	int gles_tail[3];
 	int hrt_num;
-#ifndef CONFIG_DRM_MEDIATEK_LEGACY
-	uint32_t disp_idx;
-	uint32_t disp_list;
-#endif
 	/* res_idx: SF/HWC selects which resolution to use */
 	int res_idx;
 	uint32_t hrt_weight;
 	uint32_t hrt_idx;
-	compat_uptr_t mml_frame_info[LYE_CRTC];
+	compat_uptr_t mml_frame_info[3];
 };
 
 int mtk_layering_rule_ioctl_compat(struct file *file, unsigned int cmd,
@@ -3262,7 +3171,7 @@ int mtk_layering_rule_ioctl_compat(struct file *file, unsigned int cmd,
 
 	if (copy_from_user(&data32, (void __user *)arg, sizeof(data32)))
 		return -EFAULT;
-	for (i = 0; i < LYE_CRTC; i++) {
+	for (i = 0; i < 3; i++) {
 		data.input_config[i] = compat_ptr(data32.input_config[i]);
 		data.disp_mode[i] = data32.disp_mode[i];
 		data.disp_mode_idx[i] = data32.disp_mode_idx[i];
@@ -3271,10 +3180,6 @@ int mtk_layering_rule_ioctl_compat(struct file *file, unsigned int cmd,
 		data.gles_tail[i] = data32.gles_tail[i];
 	}
 	data.hrt_num = data32.hrt_num;
-#ifndef CONFIG_DRM_MEDIATEK_LEGACY
-	data.disp_idx = data32.disp_idx;
-	data.disp_list = data32.disp_list;
-#endif
 	data.res_idx = data32.res_idx;
 	data.hrt_weight = data32.hrt_weight;
 	data.hrt_idx = data32.hrt_idx;
@@ -3284,7 +3189,7 @@ int mtk_layering_rule_ioctl_compat(struct file *file, unsigned int cmd,
 	if (err)
 		return err;
 
-	for (i = 0; i < LYE_CRTC; i++) {
+	for (i = 0; i < 3; i++) {
 		//data32.input_config[i] = ptr_to_compat(data.input_config[i]);
 		data32.disp_mode[i] = data.disp_mode[i];
 		data32.disp_mode_idx[i] = data.disp_mode_idx[i];
@@ -3293,10 +3198,6 @@ int mtk_layering_rule_ioctl_compat(struct file *file, unsigned int cmd,
 		data32.gles_tail[i] = data.gles_tail[i];
 	}
 	data32.hrt_num = data.hrt_num;
-#ifndef CONFIG_DRM_MEDIATEK_LEGACY
-	data32.disp_idx = data.disp_idx;
-	data32.disp_list = data.disp_list;
-#endif
 	data32.res_idx = data.res_idx;
 	data32.hrt_weight = data.hrt_weight;
 	data32.hrt_idx = data.hrt_idx;

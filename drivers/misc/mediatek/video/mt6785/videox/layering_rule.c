@@ -326,42 +326,15 @@ lr_unset_disp_rsz_attr(struct disp_layer_info *disp_info, int disp_idx)
 {
 	struct layer_config *c = &disp_info->input_config[disp_idx][0];
 
-	int i;
-
-	if (l_rule_info.disp_path != HRT_PATH_RPO_L0 ||
-	    !has_layer_cap(c, DISP_RSZ_LAYER))
-		return false;
-
-	if (has_layer_cap(c, MDP_RSZ_LAYER)) {
+	if (l_rule_info.disp_path == HRT_PATH_RPO_L0 &&
+	    has_layer_cap(c, MDP_RSZ_LAYER) &&
+	    has_layer_cap(c, DISP_RSZ_LAYER)) {
 		c->layer_caps &= ~DISP_RSZ_LAYER;
 		l_rule_info.disp_path = HRT_PATH_GENERAL;
 		l_rule_info.layer_tb_idx = HRT_TB_TYPE_GENERAL;
 		return true;
 	}
-
-	/*
-	 * RPO costs an OVL layer, so with too many layers the topmost
-	 * (usually animating) ones get rolled back to GPU every frame.
-	 * Compose the resized bottom layer (usually the static wallpaper)
-	 * with GPU instead, as long as the GLES range stays contiguous.
-	 */
-	if (disp_info->gles_head[disp_idx] > 1)
-		return false;
-
-	rollback_resize_layer_to_GPU_range(disp_info, disp_idx, 0, 0);
-	if (disp_info->gles_head[disp_idx] != 0)
-		return false;
-
-	for (i = 1; i < disp_info->layer_num[disp_idx]; i++) {
-		if (disp_info->input_config[disp_idx][i].ext_sel_layer == 0)
-			disp_info->input_config[disp_idx][i].ext_sel_layer = -1;
-	}
-
-	c->layer_caps &= ~DISP_RSZ_LAYER;
-	l_rule_info.scale_rate = HRT_SCALE_NONE;
-	l_rule_info.disp_path = HRT_PATH_GENERAL;
-	l_rule_info.layer_tb_idx = HRT_TB_TYPE_GENERAL;
-	return true;
+	return false;
 }
 
 static void lr_gpu_change_rsz_info(void)
@@ -527,7 +500,7 @@ static bool filter_by_hw_limitation(struct disp_layer_info *disp_info)
 
 static int get_mapping_table(enum DISP_HW_MAPPING_TB_TYPE tb_type, int param);
 
-void copy_hrt_bound_table(int is_larb, int *hrt_table, int active_config_id)
+void copy_hrt_bound_table(int is_larb, int *hrt_table)
 {
 	unsigned long flags = 0;
 	int valid_num, ovl_bound;
@@ -540,7 +513,7 @@ void copy_hrt_bound_table(int is_larb, int *hrt_table, int active_config_id)
 	/* update table if hrt bw is enabled */
 	spin_lock_irqsave(&hrt_table_lock, flags);
 #ifdef MTK_FB_MMDVFS_SUPPORT
-	valid_num = layering_get_valid_hrt(active_config_id);
+	valid_num = layering_get_valid_hrt();
 #else
 	valid_num = 200;
 #endif
@@ -674,7 +647,7 @@ static bool _rollback_all_to_GPU_for_idle(void)
 	return true;
 }
 
-unsigned long long layering_get_frame_bw(int active_cfg_id)
+unsigned long long layering_get_frame_bw(void)
 {
 	static unsigned long long bw_base;
 	unsigned int timing_fps = 60;
@@ -687,7 +660,7 @@ unsigned long long layering_get_frame_bw(int active_cfg_id)
 #ifdef CONFIG_MTK_HIGH_FRAME_RATE
 	/* should use the real timing fps such as VFP solution*/
 	primary_display_get_cfg_fps(
-			active_cfg_id, NULL, &_vact_timing_FPS);
+			0, NULL, &_vact_timing_FPS);
 	timing_fps = _vact_timing_FPS / 100;
 #endif
 	/*ToDo: Resolution switch
@@ -700,14 +673,14 @@ unsigned long long layering_get_frame_bw(int active_cfg_id)
 	return bw_base;
 }
 #ifdef MTK_FB_MMDVFS_SUPPORT
-int layering_get_valid_hrt(int active_config_id)
+int layering_get_valid_hrt(void)
 {
 	unsigned long long dvfs_bw;
 	unsigned long long tmp;
 	int tmp_bw;
 
 	tmp_bw = mm_hrt_get_available_hrt_bw(get_virtual_port(VIRTUAL_DISP));
-	tmp = layering_get_frame_bw(active_config_id);
+	tmp = layering_get_frame_bw();
 	if (tmp_bw < 0) {
 		DISP_PR_ERR("avail BW less than 0,DRAMC not ready!\n");
 		dvfs_bw = 200;

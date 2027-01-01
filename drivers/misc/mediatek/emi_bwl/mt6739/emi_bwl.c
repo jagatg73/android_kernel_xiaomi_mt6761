@@ -497,7 +497,7 @@ void __iomem *mt_emi_base_get(void)
 }
 EXPORT_SYMBOL(mt_emi_base_get);
 
-void __iomem *mt_chn_emi_base_get(void)
+void __iomem *mt_chn_emi_base_get()
 {
 	return CHA_EMI_BASE;
 }

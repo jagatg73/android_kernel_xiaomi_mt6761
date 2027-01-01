@@ -95,7 +95,7 @@ int m4u_test_alloc_dealloc(int id, unsigned int size)
 			return -1;
 		}
 	} else if (id == 3) {
-		mmap_write_lock(current->mm);
+		down_write(&current->mm->mmap_sem);
 		va = do_mmap_pgoff(NULL, 0, size,
 			PROT_READ | PROT_WRITE, MAP_SHARED | MAP_LOCKED,
 			0, &populate, NULL);
@@ -103,7 +103,7 @@ int m4u_test_alloc_dealloc(int id, unsigned int size)
 			M4U_MSG("mmap pgoff failed!\n");
 			return -1;
 		}
-		mmap_write_unlock(current->mm);
+		up_write(&current->mm->mmap_sem);
 	}
 
 	pseudo_test_alloc_dealloc(id, va, size, NULL);
@@ -113,9 +113,9 @@ int m4u_test_alloc_dealloc(int id, unsigned int size)
 	else if (id == 2)
 		vfree((void *)va);
 	else if (id == 3) {
-		mmap_read_lock(current->mm);
+		down_read(&current->mm->mmap_sem);
 		ret = do_munmap(current->mm, va, size, NULL);
-		mmap_read_unlock(current->mm);
+		up_read(&current->mm->mmap_sem);
 		if (ret)
 			M4U_MSG("do_munmap failed\n");
 	}
@@ -135,11 +135,11 @@ static int m4u_test_map_kernel(void)
 	int ret = 0;
 	unsigned long populate = 0;
 
-	mmap_write_lock(current->mm);
+	down_write(&current->mm->mmap_sem);
 	va = do_mmap_pgoff(NULL, 0, size,
 		PROT_READ | PROT_WRITE, MAP_SHARED | MAP_LOCKED,
 		0, &populate, NULL);
-	mmap_write_unlock(current->mm);
+	up_write(&current->mm->mmap_sem);
 
 	M4U_INFO("test va=0x%lx,size=0x%x\n", va, size);
 
@@ -177,9 +177,9 @@ static int m4u_test_map_kernel(void)
 	ret = m4u_mva_unmap_kernel(mva, size, kernel_va);
 
 	ret = pseudo_dealloc_mva(client, M4U_PORT_OVL_DEBUG, mva);
-	mmap_read_lock(current->mm);
+	down_read(&current->mm->mmap_sem);
 	ret = do_munmap(current->mm, va, size, NULL);
-	mmap_read_unlock(current->mm);
+	up_read(&current->mm->mmap_sem);
 	if (ret)
 		M4U_MSG("do_munmap failed\n");
 	pseudo_put_m4u_client();

@@ -316,7 +316,7 @@ static void hvs_open_connection(struct vmbus_channel *chan)
 		goto out;
 
 	if (conn_from_host) {
-		if (sk_acceptq_is_full(sk))
+		if (sk->sk_ack_backlog >= sk->sk_max_ack_backlog)
 			goto out;
 
 		new = __vsock_create(sock_net(sk), NULL, sk, GFP_KERNEL,
@@ -510,7 +510,6 @@ static void hvs_destruct(struct vsock_sock *vsk)
 		vmbus_hvsock_device_unregister(chan);
 
 	kfree(hvs);
-	vsk->trans = NULL;
 }
 
 static int hvs_dgram_bind(struct vsock_sock *vsk, struct sockaddr_vm *addr)

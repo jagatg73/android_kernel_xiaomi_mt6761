@@ -30,8 +30,6 @@
 #include "smb2status.h"
 #include "smb2glob.h"
 
-static unsigned int __smb2_calc_size(void *buf, bool *have_data);
-
 static int
 check_smb2_hdr(struct smb2_sync_hdr *shdr, __u64 mid)
 {
@@ -139,7 +137,6 @@ smb2_check_message(char *buf, unsigned int len, struct TCP_Server_Info *srvr)
 	int command;
 	int pdu_size = sizeof(struct smb2_sync_pdu);
 	int hdr_size = sizeof(struct smb2_sync_hdr);
-	bool have_data;
 
 	/*
 	 * Add function to do table lookup of StructureSize by command
@@ -221,8 +218,7 @@ smb2_check_message(char *buf, unsigned int len, struct TCP_Server_Info *srvr)
 		}
 	}
 
-	have_data = false;
-	clc_len = __smb2_calc_size(buf, &have_data);
+	clc_len = smb2_calc_size(buf, srvr);
 
 	if (shdr->Command == SMB2_NEGOTIATE)
 		clc_len += get_neg_ctxt_len(shdr, len, clc_len);
@@ -237,13 +233,8 @@ smb2_check_message(char *buf, unsigned int len, struct TCP_Server_Info *srvr)
 		/* Windows 7 server returns 24 bytes more */
 		if (clc_len + 24 == len && command == SMB2_OPLOCK_BREAK_HE)
 			return 0;
-		/*
-		 * Server can return one byte more due to implied bcc[0].
-		 * Allow it only when there is no data area; if data_length > 0
-		 * the +1 gap indicates an overreported data length rather than
-		 * the bcc[0] omission.
-		 */
-		if (clc_len == len + 1 && !have_data)
+		/* server can return one byte more due to implied bcc[0] */
+		if (clc_len == len + 1)
 			return 0;
 
 		/*
@@ -311,9 +302,6 @@ static const bool has_smb2_data_area[NUMBER_OF_SMB2_COMMANDS] = {
 char *
 smb2_get_data_area_len(int *off, int *len, struct smb2_sync_hdr *shdr)
 {
-	const int max_off = 4096;
-	const int max_len = 128 * 1024;
-
 	*off = 0;
 	*len = 0;
 
@@ -381,36 +369,42 @@ smb2_get_data_area_len(int *off, int *len, struct smb2_sync_hdr *shdr)
 	 * Invalid length or offset probably means data area is invalid, but
 	 * we have little choice but to ignore the data area in this case.
 	 */
-	if (unlikely(*off < 0 || *off > max_off ||
-		     *len < 0 || *len > max_len)) {
-		cifs_dbg(VFS, "%s: invalid data area (off=%d len=%d)\n",
-			 __func__, *off, *len);
+	if (*off > 4096) {
+		cifs_dbg(VFS, "offset %d too large, data area ignored\n", *off);
+		*len = 0;
+		*off = 0;
+	} else if (*off < 0) {
+		cifs_dbg(VFS, "negative offset %d to data invalid ignore data area\n",
+			 *off);
 		*off = 0;
 		*len = 0;
-	} else if (*off == 0) {
+	} else if (*len < 0) {
+		cifs_dbg(VFS, "negative data length %d invalid, data area ignored\n",
+			 *len);
+		*len = 0;
+	} else if (*len > 128 * 1024) {
+		cifs_dbg(VFS, "data area larger than 128K: %d\n", *len);
 		*len = 0;
 	}
 
 	/* return pointer to beginning of data area, ie offset from SMB start */
-	if (*off > 0 && *len > 0)
+	if ((*off != 0) && (*len != 0))
 		return (char *)shdr + *off;
-	return NULL;
+	else
+		return NULL;
 }
 
 /*
  * Calculate the size of the SMB message based on the fixed header
  * portion, the number of word parameters and the data portion of the message.
- * If have_data is non-NULL, it is set to true when a non-empty data area was
- * found (data_length > 0), allowing callers to distinguish the implied bcc[0]
- * case (no data area) from an overreported data length.
  */
-static unsigned int
-__smb2_calc_size(void *buf, bool *have_data)
+unsigned int
+smb2_calc_size(void *buf, struct TCP_Server_Info *srvr)
 {
 	struct smb2_sync_pdu *pdu = (struct smb2_sync_pdu *)buf;
 	struct smb2_sync_hdr *shdr = &pdu->sync_hdr;
 	int offset; /* the offset from the beginning of SMB to data area */
-	int data_length = 0; /* the length of the variable length data area */
+	int data_length; /* the length of the variable length data area */
 	/* Structure Size has already been checked to make sure it is 64 */
 	int len = le16_to_cpu(shdr->StructureSize);
 
@@ -443,15 +437,7 @@ __smb2_calc_size(void *buf, bool *have_data)
 	}
 calc_size_exit:
 	cifs_dbg(FYI, "SMB2 len %d\n", len);
-	if (have_data)
-		*have_data = (data_length > 0);
 	return len;
-}
-
-unsigned int
-smb2_calc_size(void *buf, struct TCP_Server_Info *srvr)
-{
-	return __smb2_calc_size(buf, NULL);
 }
 
 /* Note: caller must free return buffer */

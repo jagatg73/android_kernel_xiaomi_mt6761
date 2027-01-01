@@ -1529,7 +1529,7 @@ static int _rdma_partial_update(enum DISP_MODULE_ENUM module, void *arg,
 }
 
 int rdma_ioctl(enum DISP_MODULE_ENUM module, void *cmdq_handle,
-	enum DDP_IOCTL_NAME ioctl, void *params)
+	enum DDP_IOCTL_NAME ioctl, unsigned long *params)
 {
 	int ret = 0;
 	unsigned int idx = rdma_index(module);
@@ -1643,6 +1643,7 @@ struct DDP_MODULE_DRIVER ddp_driver_rdma = {
 	.build_cmdq = rdma_build_cmdq,
 	.set_lcm_utils = NULL,
 	.enable_irq = rdma_enable_irq,
-	.ioctl = rdma_ioctl,
+	.ioctl = (int (*)(enum DISP_MODULE_ENUM, void *,
+		enum DDP_IOCTL_NAME, void *))rdma_ioctl,
 	.switch_to_nonsec = NULL,
 };

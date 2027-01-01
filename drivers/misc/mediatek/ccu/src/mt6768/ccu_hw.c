@@ -918,6 +918,18 @@ int ccu_load_bin(struct ccu_device_s *device)
 		goto EXIT;
 	}
 
+	ret = ccu_sanity_check(firmware_p);
+	if (ret < 0) {
+		LOG_ERR("sanity check failed: %d\n", ret);
+		goto EXIT;
+	}
+
+	ret = ccu_cert_check(firmware_p);
+	if (ret < 0) {
+		LOG_ERR("cert check failed: %d\n", ret);
+		goto EXIT;
+	}
+
 	ret = ccu_load_segments(firmware_p);
 	if (ret < 0)
 		LOG_ERR("load segments failed: %d\n", ret);
@@ -1403,6 +1415,22 @@ int ccu_i2c_ctrl(unsigned char i2c_write_id, int transfer_len)
 	LOG_DBG("-:%s\n", __func__);
 
 	return 0;
+}
+
+int ccu_read_info_reg(int regNo)
+{
+	int *offset;
+
+	if (regNo < 0 || regNo >= 32) {
+		LOG_ERR("invalid regNo");
+		return 0;
+	}
+
+	offset = (int *)(uintptr_t)(ccu_base + 0x60 + regNo * 4);
+
+	LOG_DBG("%s: %x\n", __func__, (unsigned int)(*offset));
+
+	return *offset;
 }
 
 void ccu_set_sensor_info(int32_t sensorType,  struct ccu_sensor_info *info)

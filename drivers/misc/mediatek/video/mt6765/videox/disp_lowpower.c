@@ -50,7 +50,6 @@
 #include "ddp_clkmgr.h"
 #include "disp_drv_log.h"
 #include "disp_lowpower.h"
-#include "mtkfb_idle_state.h"
 #include "disp_arr.h"
 #include "disp_rect.h"
 #include "layering_rule.h"
@@ -263,7 +262,6 @@ static int primary_display_set_idle_stat(int is_idle)
 	int old_stat = idlemgr_pgc->is_primary_idle;
 
 	idlemgr_pgc->is_primary_idle = is_idle;
-	mtkfb_idle_state_set(is_idle);
 	return old_stat;
 }
 
@@ -1138,8 +1136,6 @@ static int _primary_path_idlemgr_monitor_thread(void *data)
 	int ret = 0;
 	unsigned long long interval = 0;
 	unsigned long long time_diff;
-	g_idle_skip = 0;
-	g_idle_skip_trigger = 0;
 
 	msleep(16000);
 	while (1) {
@@ -1163,10 +1159,6 @@ static int _primary_path_idlemgr_monitor_thread(void *data)
 
 		primary_display_manual_lock();
 
-		if (g_idle_skip == 0) {
-			primary_display_manual_unlock();
-			continue;
-		}
 		if (primary_get_state() != DISP_ALIVE) {
 			primary_display_manual_unlock();
 			primary_display_wait_state(DISP_ALIVE,

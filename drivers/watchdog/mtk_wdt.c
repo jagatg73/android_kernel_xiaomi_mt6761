@@ -21,14 +21,9 @@
 #include <linux/of.h>
 #include <linux/of_device.h>
 #include <linux/platform_device.h>
-#include <linux/reboot.h>
 #include <linux/reset-controller.h>
 #include <linux/types.h>
 #include <linux/watchdog.h>
-
-#ifdef CONFIG_MTK_RTC
-#include <mt-plat/mtk_rtc.h>
-#endif
 
 #define WDT_MAX_TIMEOUT		31
 #define WDT_MIN_TIMEOUT		1
@@ -78,10 +73,6 @@ struct mtk_wdt_dev {
 	void __iomem *wdt_base;
 	spinlock_t lock; /* protects WDT_SWSYSRST reg */
 	struct reset_controller_dev rcdev;
-	bool restart_on_resume;
-#ifdef CONFIG_MTK_RTC
-	struct notifier_block reboot_notifier;
-#endif
 };
 
 struct mtk_wdt_data {
@@ -190,9 +181,6 @@ static void mtk_wdt_parse_dt(struct device_node *np,
 		reg &= ~(WDT_DFD_THERMAL2_DIS | WDT_DFD_TIMEOUT_MASK);
 		reg |= (WDT_DFD_EN | WDT_DFD_THERMAL1_DIS |
 			WDT_LATCH_CTL2_KEY | tmp);
-#if defined(CONFIG_MEDIATEK_DFD_DISABLE)
-		reg &= ~(WDT_DFD_EN);
-#endif
 		writel(reg, wdt_base + WDT_LATCH_CTL2);
 	}
 }
@@ -219,14 +207,8 @@ static int mtk_wdt_restart(struct watchdog_device *wdt_dev,
 {
 	struct mtk_wdt_dev *mtk_wdt = watchdog_get_drvdata(wdt_dev);
 	void __iomem *wdt_base;
-	u32 reg;
 
 	wdt_base = mtk_wdt->wdt_base;
-
-	/* Enable reset in order to issue a system reset instead of an IRQ */
-	reg = readl(wdt_base + WDT_MODE);
-	reg &= ~WDT_MODE_IRQ_EN;
-	writel(reg | WDT_MODE_KEY, wdt_base + WDT_MODE);
 
 	while (1) {
 		writel(WDT_SWRST_KEY, wdt_base + WDT_SWRST);
@@ -235,19 +217,6 @@ static int mtk_wdt_restart(struct watchdog_device *wdt_dev,
 
 	return 0;
 }
-
-#ifdef CONFIG_MTK_RTC
-static int mtk_wdt_reboot_notifier(struct notifier_block *notifier,
-				   unsigned long action, void *data)
-{
-	const char *cmd = data;
-
-	if (action == SYS_RESTART && cmd && !strcmp(cmd, "bootloader"))
-		rtc_mark_fast();
-
-	return NOTIFY_DONE;
-}
-#endif
 
 static int mtk_wdt_ping(struct watchdog_device *wdt_dev)
 {
@@ -367,13 +336,6 @@ static int mtk_wdt_probe(struct platform_device *pdev)
 
 	mtk_wdt_init(pdev->dev.of_node, &mtk_wdt->wdt_dev);
 
-#ifdef CONFIG_MTK_RTC
-	mtk_wdt->reboot_notifier.notifier_call = mtk_wdt_reboot_notifier;
-	err = devm_register_reboot_notifier(dev, &mtk_wdt->reboot_notifier);
-	if (err)
-		return err;
-#endif
-
 	watchdog_stop_on_reboot(&mtk_wdt->wdt_dev);
 	err = devm_watchdog_register_device(dev, &mtk_wdt->wdt_dev);
 	if (unlikely(err))
@@ -396,13 +358,8 @@ static int mtk_wdt_probe(struct platform_device *pdev)
 static int mtk_wdt_suspend(struct device *dev)
 {
 	struct mtk_wdt_dev *mtk_wdt = dev_get_drvdata(dev);
-	struct watchdog_device *wdt_dev = &mtk_wdt->wdt_dev;
-
-	mtk_wdt->restart_on_resume = watchdog_active(wdt_dev) &&
-		watchdog_hw_running(wdt_dev);
-
-	if (watchdog_hw_running(wdt_dev))
-		return mtk_wdt_stop(wdt_dev);
+	if (watchdog_hw_running(&mtk_wdt->wdt_dev))
+		mtk_wdt_stop(&mtk_wdt->wdt_dev);
 
 	return 0;
 }
@@ -410,18 +367,13 @@ static int mtk_wdt_suspend(struct device *dev)
 static int mtk_wdt_resume(struct device *dev)
 {
 	struct mtk_wdt_dev *mtk_wdt = dev_get_drvdata(dev);
-	int ret;
 
-	if (!mtk_wdt->restart_on_resume)
-		return 0;
+	if (watchdog_hw_running(&mtk_wdt->wdt_dev)) {
+		mtk_wdt_start(&mtk_wdt->wdt_dev);
+		mtk_wdt_ping(&mtk_wdt->wdt_dev);
+	}
 
-	ret = mtk_wdt_start(&mtk_wdt->wdt_dev);
-	if (ret)
-		return ret;
-
-	mtk_wdt->restart_on_resume = false;
-
-	return mtk_wdt_ping(&mtk_wdt->wdt_dev);
+	return 0;
 }
 
 static const struct dev_pm_ops mtk_wdt_pm_ops = {

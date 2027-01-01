@@ -134,10 +134,10 @@ nvkm_cstate_find_best(struct nvkm_clk *clk, struct nvkm_pstate *pstate,
 
 	list_for_each_entry_from_reverse(cstate, &pstate->list, head) {
 		if (nvkm_cstate_valid(clk, cstate, max_volt, clk->temp))
-			return cstate;
+			break;
 	}
 
-	return NULL;
+	return cstate;
 }
 
 static struct nvkm_cstate *
@@ -168,8 +168,6 @@ nvkm_cstate_prog(struct nvkm_clk *clk, struct nvkm_pstate *pstate, int cstatei)
 	if (!list_empty(&pstate->list)) {
 		cstate = nvkm_cstate_get(clk, pstate, cstatei);
 		cstate = nvkm_cstate_find_best(clk, pstate, cstate);
-		if (!cstate)
-			return -EINVAL;
 	} else {
 		cstate = &pstate->base;
 	}
@@ -198,18 +196,16 @@ nvkm_cstate_prog(struct nvkm_clk *clk, struct nvkm_pstate *pstate, int cstatei)
 	}
 
 	if (volt) {
-		int err = nvkm_volt_set_id(volt, cstate->voltage,
-					   pstate->base.voltage, clk->temp, -1);
-
-		if (err && err != -ENODEV)
-			nvkm_error(subdev, "failed to lower voltage: %d\n", err);
+		ret = nvkm_volt_set_id(volt, cstate->voltage,
+				       pstate->base.voltage, clk->temp, -1);
+		if (ret && ret != -ENODEV)
+			nvkm_error(subdev, "failed to lower voltage: %d\n", ret);
 	}
 
 	if (therm) {
-		int err = nvkm_therm_cstate(therm, pstate->fanspeed, -1);
-
-		if (err && err != -ENODEV)
-			nvkm_error(subdev, "failed to lower fan speed: %d\n", err);
+		ret = nvkm_therm_cstate(therm, pstate->fanspeed, -1);
+		if (ret && ret != -ENODEV)
+			nvkm_error(subdev, "failed to lower fan speed: %d\n", ret);
 	}
 
 	return ret;
@@ -475,7 +471,6 @@ static int
 nvkm_clk_ustate_update(struct nvkm_clk *clk, int req)
 {
 	struct nvkm_pstate *pstate;
-	bool found = false;
 	int i = 0;
 
 	if (!clk->allow_reclock)
@@ -483,14 +478,12 @@ nvkm_clk_ustate_update(struct nvkm_clk *clk, int req)
 
 	if (req != -1 && req != -2) {
 		list_for_each_entry(pstate, &clk->states, head) {
-			if (pstate->pstate == req) {
-				found = true;
+			if (pstate->pstate == req)
 				break;
-			}
 			i++;
 		}
 
-		if (!found)
+		if (pstate->pstate != req)
 			return -EINVAL;
 		req = i;
 	}

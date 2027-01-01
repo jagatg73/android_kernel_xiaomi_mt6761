@@ -113,14 +113,11 @@ static void phonet_device_destroy(struct net_device *dev)
 	mutex_unlock(&pndevs->lock);
 
 	if (pnd) {
-		struct net *net = dev_net(dev);
-		u32 ifindex = dev->ifindex;
 		u8 addr;
 
 		for_each_set_bit(addr, pnd->addrs, 64)
-			phonet_address_notify(net, RTM_DELADDR, ifindex, addr);
-
-		kfree_rcu(pnd, rcu);
+			phonet_address_notify(RTM_DELADDR, dev, addr);
+		kfree(pnd);
 	}
 }
 
@@ -263,9 +260,8 @@ static int phonet_device_autoconf(struct net_device *dev)
 	ret = phonet_address_add(dev, req.ifr_phonet_autoconf.device);
 	if (ret)
 		return ret;
-
-	phonet_address_notify(dev_net(dev), RTM_NEWADDR, dev->ifindex,
-			      req.ifr_phonet_autoconf.device);
+	phonet_address_notify(RTM_NEWADDR, dev,
+				req.ifr_phonet_autoconf.device);
 	return 0;
 }
 
@@ -352,34 +348,16 @@ static struct pernet_operations phonet_net_ops = {
 /* Initialize Phonet devices list */
 int __init phonet_device_init(void)
 {
-	int err;
-
-	err = register_pernet_subsys(&phonet_net_ops);
+	int err = register_pernet_subsys(&phonet_net_ops);
 	if (err)
 		return err;
 
-	if (!proc_create_net("pnresource", 0, init_net.proc_net,
-			     &pn_res_seq_ops, sizeof(struct seq_net_private))) {
-		err = -ENOMEM;
-		goto err_pernet;
-	}
-
-	err = register_netdevice_notifier(&phonet_device_notifier);
-	if (err)
-		goto err_proc;
-
+	proc_create_net("pnresource", 0, init_net.proc_net, &pn_res_seq_ops,
+			sizeof(struct seq_net_private));
+	register_netdevice_notifier(&phonet_device_notifier);
 	err = phonet_netlink_register();
 	if (err)
-		goto err_notifier;
-
-	return 0;
-
-err_notifier:
-	unregister_netdevice_notifier(&phonet_device_notifier);
-err_proc:
-	remove_proc_entry("pnresource", init_net.proc_net);
-err_pernet:
-	unregister_pernet_subsys(&phonet_net_ops);
+		phonet_device_exit();
 	return err;
 }
 
@@ -387,8 +365,8 @@ void phonet_device_exit(void)
 {
 	rtnl_unregister_all(PF_PHONET);
 	unregister_netdevice_notifier(&phonet_device_notifier);
-	remove_proc_entry("pnresource", init_net.proc_net);
 	unregister_pernet_subsys(&phonet_net_ops);
+	remove_proc_entry("pnresource", init_net.proc_net);
 }
 
 int phonet_route_add(struct net_device *dev, u8 daddr)

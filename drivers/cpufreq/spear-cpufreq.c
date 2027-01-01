@@ -79,9 +79,9 @@ static int spear1340_set_cpu_rate(struct clk *sys_pclk, unsigned long newfreq)
 	int ret = 0;
 
 	sys_clk = clk_get_parent(spear_cpufreq.clk);
-	if (!sys_clk) {
+	if (IS_ERR(sys_clk)) {
 		pr_err("failed to get cpu's parent (sys) clock\n");
-		return -EINVAL;
+		return PTR_ERR(sys_clk);
 	}
 
 	/* Set the rate of the source clock before changing the parent */
@@ -153,9 +153,8 @@ static int spear_cpufreq_target(struct cpufreq_policy *policy,
 static int spear_cpufreq_init(struct cpufreq_policy *policy)
 {
 	policy->clk = spear_cpufreq.clk;
-	cpufreq_generic_init(policy, spear_cpufreq.freq_tbl,
+	return cpufreq_generic_init(policy, spear_cpufreq.freq_tbl,
 			spear_cpufreq.transition_latency);
-	return 0;
 }
 
 static struct cpufreq_driver spear_cpufreq_driver = {

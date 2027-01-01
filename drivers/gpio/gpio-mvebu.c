@@ -690,9 +690,6 @@ static int mvebu_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm,
 	unsigned long flags;
 	unsigned int on, off;
 
-	if (state->polarity != PWM_POLARITY_NORMAL)
-		return -EINVAL;
-
 	val = (unsigned long long) mvpwm->clk_rate * state->duty_cycle;
 	do_div(val, NSEC_PER_SEC);
 	if (val > UINT_MAX)
@@ -1187,10 +1184,7 @@ static int mvebu_gpio_probe(struct platform_device *pdev)
 		BUG();
 	}
 
-	err = devm_gpiochip_add_data(&pdev->dev, &mvchip->chip, mvchip);
-	if (err)
-		return dev_err_probe(&pdev->dev, err,
-				     "failed to register gpiochip\n");
+	devm_gpiochip_add_data(&pdev->dev, &mvchip->chip, mvchip);
 
 	/* Some MVEBU SoCs have simple PWM support for GPIO lines */
 	if (IS_ENABLED(CONFIG_PWM)) {

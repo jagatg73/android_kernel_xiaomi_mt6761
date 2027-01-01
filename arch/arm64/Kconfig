@@ -19,7 +19,6 @@ config ARM64
 	select ARCH_HAS_GIGANTIC_PAGE if (MEMORY_ISOLATION && COMPACTION) || CMA
 	select ARCH_HAS_KCOV
 	select ARCH_HAS_MEMBARRIER_SYNC_CORE
-	select ARCH_HAS_NON_OVERLAPPING_ADDRESS_SPACE
 	select ARCH_HAS_PTE_SPECIAL
 	select ARCH_HAS_SET_MEMORY
 	select ARCH_HAS_SG_CHAIN
@@ -65,7 +64,6 @@ config ARM64
 	select ARCH_SUPPORTS_INT128 if GCC_VERSION >= 50000 || CC_IS_CLANG
 	select ARCH_SUPPORTS_NUMA_BALANCING
 	select ARCH_WANT_COMPAT_IPC_PARSE_VERSION
-	select ARCH_WANT_DEFAULT_BPF_JIT
 	select ARCH_WANT_FRAME_POINTERS
 	select ARCH_HAS_UBSAN_SANITIZE_ALL
 	select ARM_AMBA
@@ -105,18 +103,14 @@ config ARM64
 	select GENERIC_GETTIMEOFDAY
 	select HANDLE_DOMAIN_IRQ
 	select HARDIRQS_SW_RESEND
-	select HAVE_MOVE_PMD
-	select HAVE_MOVE_PUD
 	select HAVE_ACPI_APEI if (ACPI && EFI)
 	select HAVE_ALIGNED_STRUCT_PAGE if SLUB
 	select HAVE_ARCH_AUDITSYSCALL
 	select HAVE_ARCH_BITREVERSE
 	select HAVE_ARCH_HUGE_VMAP
 	select HAVE_ARCH_JUMP_LABEL
-	select HAVE_ARCH_JUMP_LABEL_RELATIVE
 	select HAVE_ARCH_KASAN if !(ARM64_16K_PAGES && ARM64_VA_BITS_48)
 	select HAVE_ARCH_KASAN_SW_TAGS if HAVE_ARCH_KASAN
-	select HAVE_ARCH_KFENCE
 	select HAVE_ARCH_KGDB
 	select HAVE_ARCH_MMAP_RND_BITS
 	select HAVE_ARCH_MMAP_RND_COMPAT_BITS if COMPAT
@@ -133,7 +127,6 @@ config ARM64
 	select HAVE_CMPXCHG_DOUBLE
 	select HAVE_CMPXCHG_LOCAL
 	select HAVE_CONTEXT_TRACKING
-	select HAVE_COPY_THREAD_TLS
 	select HAVE_DEBUG_BUGVERBOSE
 	select HAVE_DEBUG_KMEMLEAK
 	select HAVE_DMA_CONTIGUOUS
@@ -182,7 +175,7 @@ config ARM64
 	select SWIOTLB
 	select SYSCTL_EXCEPTION_TRACE
 	select THREAD_INFO_IN_TASK
-	select HAVE_ARCH_USERFAULTFD_MINOR if USERFAULTFD
+	select ARCH_SUPPORTS_SPECULATIVE_PAGE_FAULT
 	help
 	  ARM 64-bit (AArch64) Linux support.
 
@@ -297,9 +290,6 @@ config ARCH_SUPPORTS_UPROBES
 
 config ARCH_PROC_KCORE_TEXT
 	def_bool y
-
-config BROKEN_GAS_INST
-	def_bool !$(as-instr,1:\n.inst 0\n.rept . - 1b\n\nnop\n.endr\n)
 
 source "arch/arm64/Kconfig.platforms"
 
@@ -534,114 +524,6 @@ config ARM64_ERRATUM_1542419
 
 	  If unsure, say Y.
 
-config ARM64_ERRATUM_1742098
-	bool "Cortex-A57/A72: 1742098: ELR recorded incorrectly on interrupt taken between cryptographic instructions in a sequence"
-	depends on COMPAT
-	default y
-	help
-	  This option removes the AES hwcap for aarch32 user-space to
-	  workaround erratum 1742098 on Cortex-A57 and Cortex-A72.
-
-	  Affected parts may corrupt the AES state if an interrupt is
-	  taken between a pair of AES instructions. These instructions
-	  are only present if the cryptography extensions are present.
-	  All software should have a fallback implementation for CPUs
-	  that don't implement the cryptography extensions.
-
-	  If unsure, say Y.
-
-config ARM64_ERRATUM_3194386
-	bool "Cortex-*/Neoverse-*: workaround for MSR SSBS not self-synchronizing"
-	default y
-	help
-	  This option adds the workaround for the following errata:
-
-	  * ARM Cortex-A76 erratum 3324349
-	  * ARM Cortex-A77 erratum 3324348
-	  * ARM Cortex-A78 erratum 3324344
-	  * ARM Cortex-A78C erratum 3324346
-	  * ARM Cortex-A78C erratum 3324347
-	  * ARM Cortex-A710 erratam 3324338
-	  * ARM Cortex-A715 errartum 3456084
-	  * ARM Cortex-A720 erratum 3456091
-	  * ARM Cortex-A725 erratum 3456106
-	  * ARM Cortex-X1 erratum 3324344
-	  * ARM Cortex-X1C erratum 3324346
-	  * ARM Cortex-X2 erratum 3324338
-	  * ARM Cortex-X3 erratum 3324335
-	  * ARM Cortex-X4 erratum 3194386
-	  * ARM Cortex-X925 erratum 3324334
-	  * ARM Neoverse-N1 erratum 3324349
-	  * ARM Neoverse N2 erratum 3324339
-	  * ARM Neoverse-N3 erratum 3456111
-	  * ARM Neoverse-V1 erratum 3324341
-	  * ARM Neoverse V2 erratum 3324336
-	  * ARM Neoverse-V3 erratum 3312417
-
-	  On affected cores "MSR SSBS, #0" instructions may not affect
-	  subsequent speculative instructions, which may permit unexepected
-	  speculative store bypassing.
-
-	  Work around this problem by placing a Speculation Barrier (SB) or
-	  Instruction Synchronization Barrier (ISB) after kernel changes to
-	  SSBS. The presence of the SSBS special-purpose register is hidden
-	  from hwcaps and EL0 reads of ID_AA64PFR1_EL1, such that userspace
-	  will use the PR_SPEC_STORE_BYPASS prctl to change SSBS.
-
-	  If unsure, say Y.
-
-config ARM64_ERRATUM_1286807
-	bool "Cortex-A76: Modification of the translation table for a virtual address might lead to read-after-read ordering violation"
-	default y
-	select ARM64_WORKAROUND_REPEAT_TLBI
-	help
-	  This option adds workaround for ARM Cortex-A76 erratum 1286807
-
-	  On the affected Cortex-A76 cores (r0p0 to r3p0), if a virtual
-	  address for a cacheable mapping of a location is being
-	  accessed by a core while another core is remapping the virtual
-	  address to a new physical page using the recommended
-	  break-before-make sequence, then under very rare circumstances
-	  TLBI+DSB completes before a read using the translation being
-	  invalidated has been observed by other observers. The
-	  workaround repeats the TLBI+DSB operation.
-
-config ARM64_ERRATUM_4118414
-	bool "Cortex-*/Neoverse-*/C1-*: Completion of affected memory accesses might not be guaranteed by completion of a TLBI"
-	default y
-	select ARM64_WORKAROUND_REPEAT_TLBI
-	help
-	  This option adds a workaround for the following errata:
-
-	  * ARM C1-Premium erratum 4193780
-	  * ARM C1-Ultra erratum 4193780
-	  * ARM Cortex-A76 erratum 4193800
-	  * ARM Cortex-A76AE erratum 4193801
-	  * ARM Cortex-A77 erratum 4193798
-	  * ARM Cortex-A78 erratum 4193791
-	  * ARM Cortex-A78AE erratum 4193793
-	  * ARM Cortex-A78C erratum 4193794
-	  * ARM Cortex-A710 erratum 4193788
-	  * ARM Cortex-X1 erratum 4193791
-	  * ARM Cortex-X1C erratum 4193792
-	  * ARM Cortex-X2 erratum 4193788
-	  * ARM Cortex-X3 erratum 4193786
-	  * ARM Cortex-X4 erratum 4118414
-	  * ARM Cortex-X925 erratum 4193781
-	  * ARM Neoverse-N1 erratum 4193800
-	  * ARM Neoverse-N2 erratum 4193789
-	  * ARM Neoverse-V1 erratum 4193790
-	  * ARM Neoverse-V2 erratum 4193787
-	  * ARM Neoverse-V3 erratum 4193784
-	  * ARM Neoverse-V3AE erratum 4193784
-
-	  On affected cores, some memory accesses might not be completed by
-	  broadcast TLB invalidation.
-
-	  This issue is also known as CVE-2025-10263.
-
-	  If unsure, say Y.
-
 config CAVIUM_ERRATUM_22375
 	bool "Cavium erratum 22375, 24313"
 	default y
@@ -711,16 +593,9 @@ config QCOM_FALKOR_ERRATUM_1003
 	  is unchanged. Work around the erratum by invalidating the walk cache
 	  entries for the trampoline before entering the kernel proper.
 
-config ARM64_WORKAROUND_REPEAT_TLBI
-	bool
-	help
-	  Enable the repeat TLBI workaround for Falkor erratum 1009 and
-	  Cortex-A76 erratum 1286807.
-
 config QCOM_FALKOR_ERRATUM_1009
 	bool "Falkor E1009: Prematurely complete a DSB after a TLBI"
 	default y
-	select ARM64_WORKAROUND_REPEAT_TLBI
 	help
 	  On Falkor v1, the CPU may prematurely complete a DSB following a
 	  TLBI xxIS invalidate maintenance operation. Repeat the TLBI operation
@@ -1019,12 +894,9 @@ config ARM64_DMA_IOMMU_ALIGNMENT
 
 endif
 
-config ARCH_ENABLE_SPLIT_PMD_PTLOCK
-	def_bool y if PGTABLE_LEVELS > 2
-
 config SECCOMP
 	bool "Enable seccomp to safely compute untrusted bytecode"
-	help
+	---help---
 	  This kernel feature is useful for number crunching applications
 	  that may need to compute untrusted bytecode during their
 	  execution. By using pipes or other transports made available to
@@ -1058,7 +930,7 @@ config KEXEC
 	depends on PM_SLEEP_SMP
 	select KEXEC_CORE
 	bool "kexec system call"
-	help
+	---help---
 	  kexec is a system call that implements the ability to shutdown your
 	  current kernel, and to start another kernel.  It is like a reboot
 	  but it is independent of the system firmware.   And like a reboot
@@ -1184,8 +1056,7 @@ config ARM64_TAGGED_ADDR_ABI
 
 config COMPAT_VDSO
 	bool "Enable vDSO for 32-bit applications"
-	depends on !CPU_BIG_ENDIAN
-	depends on (CC_IS_CLANG && LD_IS_LLD) || "$(CROSS_COMPILE_COMPAT)" != ""
+	depends on !CPU_BIG_ENDIAN && "$(CROSS_COMPILE_COMPAT)" != ""
 	select GENERIC_COMPAT_VDSO
 	default y
 	help
@@ -1306,14 +1177,8 @@ config ARM64_PAN
 	 instruction if the cpu does not implement the feature.
 
 config ARM64_LSE_ATOMICS
-	bool
-	default ARM64_USE_LSE_ATOMICS
-	depends on $(as-instr,.arch_extension lse)
-
-config ARM64_USE_LSE_ATOMICS
 	bool "Atomic instructions"
-	depends on JUMP_LABEL
-	default n
+	default y
 	help
 	  As part of the Large System Extensions, ARMv8.1 introduces new
 	  atomic instructions that are designed specifically to scale in
@@ -1558,57 +1423,6 @@ config DMI
 	  However, even with this option, the resultant kernel should
 	  continue to boot on existing non-UEFI platforms.
 
-config BUILD_ARM64_APPENDED_DTB_IMAGE
-        bool "Build a concatenated Image.gz/dtb by default"
-        depends on OF
-        help
-          Enabling this option will cause a concatenated Image.gz and list of
-          DTBs to be built by default (instead of a standalone Image.gz.)
-          The image will built in arch/arm64/boot/Image.gz-dtb
-
-config BUILD_ARM64_DTB_OVERLAY_IMAGE
-	bool "Build a device tree overlay image"
-	depends on OF
-	help
-	  Enabling this option will casue overlay device tree
-	  to be built by default.
-	  Overlay DT contains device-specific configurations.
-	  Please be aware that bootloader supports DT merging.
-
-choice
-        prompt "Appended DTB Kernel Image name"
-        depends on BUILD_ARM64_APPENDED_DTB_IMAGE
-        help
-          Enabling this option will cause a specific kernel image Image or
-          Image.gz to be used for final image creation.
-          The image will built in arch/arm64/boot/IMAGE-NAME-dtb
-
-        config IMG_GZ_DTB
-                bool "Image.gz-dtb"
-        config IMG_DTB
-                bool "Image-dtb"
-endchoice
-
-config BUILD_ARM64_APPENDED_KERNEL_IMAGE_NAME
-        string
-        depends on BUILD_ARM64_APPENDED_DTB_IMAGE
-        default "Image.gz-dtb" if IMG_GZ_DTB
-        default "Image-dtb" if IMG_DTB
-
-config BUILD_ARM64_APPENDED_DTB_IMAGE_NAMES
-        string "Default dtb names"
-        depends on BUILD_ARM64_APPENDED_DTB_IMAGE
-        help
-          Space separated list of names of dtbs to append when
-          building a concatenated Image.gz-dtb.
-
-config BUILD_ARM64_DTB_OVERLAY_IMAGE_NAMES
-	string "Default dtb overlay names"
-	depends on BUILD_ARM64_DTB_OVERLAY_IMAGE
-	help
-	  Space separated list of names of dtbs to append when
-	  building a concatenated overlay image
-
 endmenu
 
 config COMPAT
@@ -1696,11 +1510,3 @@ source "arch/arm64/kvm/Kconfig"
 if CRYPTO
 source "arch/arm64/crypto/Kconfig"
 endif
-
-config TARGET_PRODUCT_LANCELOT
-        bool "Target product is lancelot"
-        default n
-
-config TARGET_PRODUCT_MERLIN
-        bool "Target product is merlin"
-        default n

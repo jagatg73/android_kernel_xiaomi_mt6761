@@ -125,17 +125,21 @@ static int omap_cpu_init(struct cpufreq_policy *policy)
 			dev_err(mpu_dev,
 				"%s: cpu%d: failed creating freq table[%d]\n",
 				__func__, policy->cpu, result);
-			clk_put(policy->clk);
-			return result;
+			goto fail;
 		}
 	}
 
 	atomic_inc_return(&freq_table_users);
 
 	/* FIXME: what's the actual transition time? */
-	cpufreq_generic_init(policy, freq_table, 300 * 1000);
+	result = cpufreq_generic_init(policy, freq_table, 300 * 1000);
+	if (!result)
+		return 0;
 
-	return 0;
+	freq_table_free();
+fail:
+	clk_put(policy->clk);
+	return result;
 }
 
 static int omap_cpu_exit(struct cpufreq_policy *policy)

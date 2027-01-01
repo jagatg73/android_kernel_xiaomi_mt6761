@@ -38,10 +38,11 @@
 #include <linux/fdtable.h>
 #include <linux/list_sort.h>
 #include <linux/mount.h>
-#include <linux/pseudo_fs.h>
 
 #include <uapi/linux/dma-buf.h>
 #include <uapi/linux/magic.h>
+
+static inline int is_dma_buf_file(struct file *);
 
 struct dma_buf_list {
 	struct list_head head;
@@ -113,20 +114,16 @@ static const struct dentry_operations dma_buf_dentry_ops = {
 
 static struct vfsmount *dma_buf_mnt;
 
-static int dma_buf_fs_init_context(struct fs_context *fc)
+static struct dentry *dma_buf_fs_mount(struct file_system_type *fs_type,
+		int flags, const char *name, void *data)
 {
-	struct pseudo_fs_context *ctx;
-
-	ctx = init_pseudo(fc, DMA_BUF_MAGIC);
-		if (!ctx)
-			return -ENOMEM;
-	ctx->dops = &dma_buf_dentry_ops;
-	return 0;
+	return mount_pseudo(fs_type, "dmabuf:", NULL, &dma_buf_dentry_ops,
+			DMA_BUF_MAGIC);
 }
 
 static struct file_system_type dma_buf_fs_type = {
 	.name = "dmabuf",
-	.init_fs_context = dma_buf_fs_init_context,
+	.mount = dma_buf_fs_mount,
 	.kill_sb = kill_anon_super,
 };
 
@@ -446,18 +443,19 @@ static const struct file_operations dma_buf_fops = {
 	.llseek		= dma_buf_llseek,
 	.poll		= dma_buf_poll,
 	.unlocked_ioctl	= dma_buf_ioctl,
-	.compat_ioctl	= compat_ptr_ioctl,
+#ifdef CONFIG_COMPAT
+	.compat_ioctl	= dma_buf_ioctl,
+#endif
 	.show_fdinfo	= dma_buf_show_fdinfo,
 };
 
 /*
  * is_dma_buf_file - Check if struct file* is associated with dma_buf
  */
-int is_dma_buf_file(struct file *file)
+static inline int is_dma_buf_file(struct file *file)
 {
 	return file->f_op == &dma_buf_fops;
 }
-EXPORT_SYMBOL_GPL(is_dma_buf_file);
 
 static struct file *dma_buf_getfile(struct dma_buf *dmabuf, int flags)
 {

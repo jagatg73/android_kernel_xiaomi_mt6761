@@ -420,18 +420,6 @@ done:
 	return rc;
 }
 
-static int pn533_send_cmd_frame(struct pn533 *dev, struct pn533_cmd *cmd)
-{
-	struct sk_buff *req = cmd->req;
-	int rc;
-
-	skb_get(req);
-	dev->cmd = cmd;
-	rc = dev->phy_ops->send_frame(dev, req);
-	dev_kfree_skb(req);
-	return rc;
-}
-
 static int __pn533_send_async(struct pn533 *dev, u8 cmd_code,
 			      struct sk_buff *req,
 			      pn533_send_async_complete_t complete_cb,
@@ -456,7 +444,8 @@ static int __pn533_send_async(struct pn533 *dev, u8 cmd_code,
 	mutex_lock(&dev->cmd_lock);
 
 	if (!dev->cmd_pending) {
-		rc = pn533_send_cmd_frame(dev, cmd);
+		dev->cmd = cmd;
+		rc = dev->phy_ops->send_frame(dev, req);
 		if (rc) {
 			dev->cmd = NULL;
 			goto error;
@@ -534,7 +523,8 @@ static int pn533_send_cmd_direct_async(struct pn533 *dev, u8 cmd_code,
 
 	pn533_build_cmd_frame(dev, cmd_code, req);
 
-	rc = pn533_send_cmd_frame(dev, cmd);
+	dev->cmd = cmd;
+	rc = dev->phy_ops->send_frame(dev, req);
 	if (rc < 0) {
 		dev->cmd = NULL;
 		kfree(cmd);
@@ -573,7 +563,8 @@ static void pn533_wq_cmd(struct work_struct *work)
 
 	mutex_unlock(&dev->cmd_lock);
 
-	rc = pn533_send_cmd_frame(dev, cmd);
+	dev->cmd = cmd;
+	rc = dev->phy_ops->send_frame(dev, cmd->req);
 	if (rc < 0) {
 		dev->cmd = NULL;
 		dev_kfree_skb(cmd->req);
@@ -1314,8 +1305,6 @@ static int pn533_poll_dep_complete(struct pn533 *dev, void *arg,
 	if (IS_ERR(resp))
 		return PTR_ERR(resp);
 
-	memset(&nfc_target, 0, sizeof(struct nfc_target));
-
 	rsp = (struct pn533_cmd_jump_dep_response *)resp->data;
 
 	rc = rsp->status & PN533_CMD_RET_MASK;
@@ -1797,8 +1786,6 @@ static int pn533_in_dep_link_up_complete(struct pn533 *dev, void *arg,
 
 		dev_dbg(dev->dev, "Creating new target\n");
 
-		memset(&nfc_target, 0, sizeof(struct nfc_target));
-
 		nfc_target.supported_protocols = NFC_PROTO_NFC_DEP_MASK;
 		nfc_target.nfcid1_len = 10;
 		memcpy(nfc_target.nfcid1, rsp->nfcid3t, nfc_target.nfcid1_len);
@@ -2097,7 +2084,7 @@ static int pn533_fill_fragment_skbs(struct pn533 *dev, struct sk_buff *skb)
 		frag = pn533_alloc_skb(dev, frag_size);
 		if (!frag) {
 			skb_queue_purge(&dev->fragment_skb);
-			return -ENOMEM;
+			break;
 		}
 
 		if (!dev->tgt_mode) {
@@ -2167,7 +2154,7 @@ static int pn533_transceive(struct nfc_dev *nfc_dev,
 		/* jumbo frame ? */
 		if (skb->len > PN533_CMD_DATAEXCH_DATA_MAXLEN) {
 			rc = pn533_fill_fragment_skbs(dev, skb);
-			if (rc < 0)
+			if (rc <= 0)
 				goto error;
 
 			skb = skb_dequeue(&dev->fragment_skb);
@@ -2239,7 +2226,7 @@ static int pn533_tm_send(struct nfc_dev *nfc_dev, struct sk_buff *skb)
 	/* let's split in multiple chunks if size's too big */
 	if (skb->len > PN533_CMD_DATAEXCH_DATA_MAXLEN) {
 		rc = pn533_fill_fragment_skbs(dev, skb);
-		if (rc < 0)
+		if (rc <= 0)
 			goto error;
 
 		/* get the first skb */
@@ -2695,7 +2682,6 @@ void pn533_unregister_device(struct pn533 *priv)
 	destroy_workqueue(priv->wq);
 
 	skb_queue_purge(&priv->resp_q);
-	skb_queue_purge(&priv->fragment_skb);
 
 	del_timer(&priv->listen_timer);
 

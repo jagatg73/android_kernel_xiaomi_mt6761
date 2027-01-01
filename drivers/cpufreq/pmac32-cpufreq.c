@@ -376,8 +376,7 @@ static int pmac_cpufreq_target(	struct cpufreq_policy *policy,
 
 static int pmac_cpufreq_cpu_init(struct cpufreq_policy *policy)
 {
-	cpufreq_generic_init(policy, pmac_cpu_freqs, transition_latency);
-	return 0;
+	return cpufreq_generic_init(policy, pmac_cpu_freqs, transition_latency);
 }
 
 static u32 read_gpio(struct device_node *np)
@@ -474,10 +473,6 @@ static int pmac_cpufreq_init_MacRISC3(struct device_node *cpunode)
 		frequency_gpio = read_gpio(freq_gpio_np);
 	if (slew_done_gpio_np)
 		slew_done_gpio = read_gpio(slew_done_gpio_np);
-
-	of_node_put(volt_gpio_np);
-	of_node_put(freq_gpio_np);
-	of_node_put(slew_done_gpio_np);
 
 	/* If we use the frequency GPIOs, calculate the min/max speeds based
 	 * on the bus frequencies

@@ -771,13 +771,10 @@ EXPORT_SYMBOL(clk_buf_ctrl);
 
 void clk_buf_disp_ctrl(bool onoff)
 {
-#ifndef MT6768_REF_DEV
-        /* C3T code for HQ-218913 by lukuan at 2022.8.2 start */
-	//int pwrap_dcxo_en;
+	int pwrap_dcxo_en;
 
-	//pwrap_dcxo_en = clkbuf_readl(DCXO_ENABLE) & ~DCXO_NFC_ENABLE;
-	//clkbuf_writel(DCXO_ENABLE, pwrap_dcxo_en);
-        /* C3T code for HQ-218913 by lukuan at 2022.8.2 end */
+	pwrap_dcxo_en = clkbuf_readl(DCXO_ENABLE) & ~DCXO_NFC_ENABLE;
+	clkbuf_writel(DCXO_ENABLE, pwrap_dcxo_en);
 	if (onoff) {
 		pmic_config_interface(PMIC_DCXO_CW00_CLR_ADDR,
 			PMIC_XO_EXTBUF3_MODE_MASK,
@@ -799,29 +796,6 @@ void clk_buf_disp_ctrl(bool onoff)
 			PMIC_XO_EXTBUF3_EN_M_SHIFT);
 		pmic_clk_buf_swctrl[XO_NFC] = 0;
 	}
-#else
-	if (onoff) {
-		pmic_config_interface(PMIC_DCXO_CW11_CLR_ADDR,
-			PMIC_XO_EXTBUF7_MODE_MASK,
-			PMIC_XO_EXTBUF7_MODE_MASK,
-			PMIC_XO_EXTBUF7_MODE_SHIFT);
-		pmic_config_interface(PMIC_DCXO_CW11_SET_ADDR,
-			PMIC_XO_EXTBUF7_EN_M_MASK,
-			PMIC_XO_EXTBUF7_EN_M_MASK,
-			PMIC_XO_EXTBUF7_EN_M_SHIFT);
-		pmic_clk_buf_swctrl[XO_NFC] = 1;
-	} else {
-		pmic_config_interface(PMIC_DCXO_CW11_CLR_ADDR,
-			PMIC_XO_EXTBUF7_MODE_MASK,
-			PMIC_XO_EXTBUF7_MODE_MASK,
-			PMIC_XO_EXTBUF7_MODE_SHIFT);
-		pmic_config_interface(PMIC_DCXO_CW11_CLR_ADDR,
-			PMIC_XO_EXTBUF7_EN_M_MASK,
-			PMIC_XO_EXTBUF7_EN_M_MASK,
-			PMIC_XO_EXTBUF7_EN_M_SHIFT);
-		pmic_clk_buf_swctrl[XO_NFC] = 0;
-	}
-#endif
 }
 EXPORT_SYMBOL(clk_buf_disp_ctrl);
 
@@ -1643,10 +1617,8 @@ void clk_buf_post_init(void)
 #endif
 #ifndef CONFIG_NFC_CHIP_SUPPORT
 	/* no need to use XO_NFC if no NFC */
-        /* C3T code for HQ-218913 by lukuan at 2022.8.2 start */
-	//clk_buf_ctrl_internal(CLK_BUF_NFC, CLK_BUF_FORCE_OFF);
-	//CLK_BUF3_STATUS = CLOCK_BUFFER_DISABLE;
-        /* C3T code for HQ-218913 by lukuan at 2022.8.2 end */
+	clk_buf_ctrl_internal(CLK_BUF_NFC, CLK_BUF_FORCE_OFF);
+	CLK_BUF3_STATUS = CLOCK_BUFFER_DISABLE;
 #endif
 #ifdef CLKBUF_USE_BBLPM
 	if (bblpm_switch == 2) {

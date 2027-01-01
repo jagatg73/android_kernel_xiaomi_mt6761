@@ -19,10 +19,7 @@
 #include <vibrator.h>
 #include <vibrator_hal.h>
 #include <mt-plat/upmu_common.h>
-#ifndef CONFIG_MACH_MT6771
-#include <linux/regulator/consumer.h>
-#include <linux/of.h>
-#endif
+
 #define VIB_DEVICE				"mtk_vibrator"
 #define VIB_TAG                                 "[vibrator]"
 #undef pr_fmt
@@ -35,24 +32,19 @@ struct mt_vibr {
 	struct hrtimer vibr_timer;
 	int ldo_state;
 	int shutdown_flag;
-#ifndef CONFIG_MACH_MT6771
-	struct regulator *reg;
-#endif
 	atomic_t vibr_dur;
 	spinlock_t vibr_lock;
 	atomic_t vibr_state;
 };
 
 static struct mt_vibr *g_mt_vib;
+
 static int vibr_Enable(void)
 {
+
 	if (!g_mt_vib->ldo_state) {
 		pr_info("vibr enable");
-#ifndef CONFIG_MACH_MT6771
-		vibr_Enable_HW(g_mt_vib->reg);
-#else
 		vibr_Enable_HW();
-#endif
 		g_mt_vib->ldo_state = 1;
 	}
 	return 0;
@@ -60,13 +52,10 @@ static int vibr_Enable(void)
 
 static int vibr_Disable(void)
 {
+
 	if (g_mt_vib->ldo_state) {
 		pr_info("vibr disable");
-#ifndef CONFIG_MACH_MT6771
-		vibr_Disable_HW(g_mt_vib->reg);
-#else
 		vibr_Disable_HW();
-#endif
 		g_mt_vib->ldo_state = 0;
 	}
 	return 0;
@@ -202,54 +191,9 @@ static ssize_t vibr_duration_store(struct device *dev,
 	return ret;
 }
 
-static ssize_t vibr_vmax_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct vibrator_hw* hw = mt_get_cust_vibrator_hw();
-
-	return sprintf(buf, "%d\n", hw->vib_vol);
-}
-
-static ssize_t vibr_vmax_store(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t size)
-{
-	struct vibrator_hw* hw = mt_get_cust_vibrator_hw();
-	int vmax = 0;
-	ssize_t ret;
-
-	ret = kstrtoint(buf, 10, &vmax);
-	if (ret) {
-		pr_err(VIB_TAG, "kstrtoint failed\n");
-		return ret;
-	}
-
-	if (vmax < 0 || vmax > hw->vib_vol_max) {
-		pr_err(VIB_TAG, "vmax exceeds limits\n");
-		return -EINVAL;
-	}
-
-	if (vmax != hw->vib_vol) {
-		hw->vib_vol = vmax;
-		vibr_power_set();
-	}
-
-	ret = size;
-	return ret;
-}
-
-static ssize_t vibr_vmax_max_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct vibrator_hw* hw = mt_get_cust_vibrator_hw();
-
-	return sprintf(buf, "%d\n", hw->vib_vol_max);
-}
-
 static DEVICE_ATTR(activate, 0644, vibr_activate_show, vibr_activate_store);
 static DEVICE_ATTR(state, 0644, vibr_state_show, vibr_state_store);
 static DEVICE_ATTR(duration, 0644, NULL, vibr_duration_store);
-static DEVICE_ATTR(vmax, 0644, vibr_vmax_show, vibr_vmax_store);
-static DEVICE_ATTR(vmax_max, 0444, vibr_vmax_max_show, NULL);
 
 static struct attribute *activate_attrs[] = {
 	&dev_attr_activate.attr,
@@ -266,12 +210,6 @@ static struct attribute *duration_attrs[] = {
 	NULL,
 };
 
-static struct attribute *vmax_attrs[] = {
-	&dev_attr_vmax.attr,
-	&dev_attr_vmax_max.attr,
-	NULL,
-};
-
 static struct attribute_group activate_group = {
 	.attrs = activate_attrs,
 };
@@ -284,15 +222,10 @@ static struct attribute_group duration_group = {
 	.attrs = duration_attrs,
 };
 
-static struct attribute_group vmax_group = {
-	.attrs = vmax_attrs,
-};
-
 static const struct attribute_group *vibr_group[] = {
 	&activate_group,
 	&state_group,
 	&duration_group,
-	&vmax_group,
 	NULL
 };
 
@@ -324,14 +257,6 @@ static int vib_probe(struct platform_device *pdev)
 		return -ENODATA;
 	}
 
-#ifndef CONFIG_MACH_MT6771
-	vibr->reg = devm_regulator_get(&pdev->dev, "vibr");
-	if (IS_ERR(vibr->reg)) {
-		ret = PTR_ERR(vibr->reg);
-		pr_info("Error load dts: get regulator return %d\n", ret);
-		return ret;
-	}
-#endif
 	INIT_WORK(&vibr->vibr_onwork, on_vibrator);
 	INIT_WORK(&vibr->vibr_offwork, off_vibrator);
 	spin_lock_init(&vibr->vibr_lock);

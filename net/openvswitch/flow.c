@@ -309,10 +309,6 @@ static bool icmp6hdr_ok(struct sk_buff *skb)
 
 /**
  * Parse vlan tag from vlan header.
- * @skb: skb containing frame to parse
- * @key_vh: pointer to parsed vlan tag
- * @untag_vlan: should the vlan header be removed from the frame
- *
  * Returns ERROR on memory error.
  * Returns 0 if it encounters a non-vlan or incomplete packet.
  * Returns 1 after successfully parsing vlan tag.
@@ -431,6 +427,7 @@ static int parse_icmpv6(struct sk_buff *skb, struct sw_flow_key *key,
 	 */
 	key->tp.src = htons(icmp->icmp6_type);
 	key->tp.dst = htons(icmp->icmp6_code);
+	memset(&key->ipv6.nd, 0, sizeof(key->ipv6.nd));
 
 	if (icmp->icmp6_code == 0 &&
 	    (icmp->icmp6_type == NDISC_NEIGHBOUR_SOLICITATION ||
@@ -438,8 +435,6 @@ static int parse_icmpv6(struct sk_buff *skb, struct sw_flow_key *key,
 		int icmp_len = skb->len - skb_transport_offset(skb);
 		struct nd_msg *nd;
 		int offset;
-
-		memset(&key->ipv6.nd, 0, sizeof(key->ipv6.nd));
 
 		/* In order to process neighbor discovery options, we need the
 		 * entire packet.
@@ -548,6 +543,8 @@ static int parse_nsh(struct sk_buff *skb, struct sw_flow_key *key)
  * Ethernet header
  * @key: output flow key
  *
+ * The caller must ensure that skb->len >= ETH_HLEN.
+ *
  * Returns 0 if successful, otherwise a negative errno value.
  *
  * Initializes @skb header fields as follows:
@@ -568,6 +565,7 @@ static int parse_nsh(struct sk_buff *skb, struct sw_flow_key *key)
 static int key_extract(struct sk_buff *skb, struct sw_flow_key *key)
 {
 	int error;
+	struct ethhdr *eth;
 
 	/* Flags are always used as part of stats */
 	key->tp.flags = 0;
@@ -583,13 +581,6 @@ static int key_extract(struct sk_buff *skb, struct sw_flow_key *key)
 		skb_reset_network_header(skb);
 		key->eth.type = skb->protocol;
 	} else {
-		struct ethhdr *eth;
-		int err;
-
-		err = check_header(skb, ETH_HLEN);
-		if (unlikely(err))
-			return err;
-
 		eth = eth_hdr(skb);
 		ether_addr_copy(key->eth.src, eth->h_source);
 		ether_addr_copy(key->eth.dst, eth->h_dest);

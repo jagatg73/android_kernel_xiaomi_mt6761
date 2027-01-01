@@ -595,7 +595,7 @@ static int rdma_config(enum DISP_MODULE_ENUM module, enum RDMA_MODE mode,
 		unsigned int size = pitch * height;
 		int sec = -1, sec_id = -1;
 		ion_phys_addr_t sec_hdl = 0;
-		enum TRUSTED_MEM_REQ_TYPE mem_type = -1;
+		enum TRUSTED_MEM_REQ_TYPE mem_type;
 
 		m4u_port = idx == 0 ?  DISP_M4U_PORT_DISP_RDMA0 :
 						DISP_M4U_PORT_DISP_RDMA1;
@@ -612,7 +612,7 @@ static int rdma_config(enum DISP_MODULE_ENUM module, enum RDMA_MODE mode,
 		}
 		mem_type = ion_hdl2sec_type(ion_hnd, &sec, &sec_id, &sec_hdl);
 
-		if (mem_type == -1) {
+		if (unlikely(mem_type < 0)) {
 			DISP_LOG_E("normal memory set as secure\n");
 			return 0;
 		}
@@ -1249,12 +1249,13 @@ static int _rdma_partial_update(enum DISP_MODULE_ENUM module, void *arg,
 }
 
 int rdma_ioctl(enum DISP_MODULE_ENUM module, void *cmdq_handle,
-	       enum DDP_IOCTL_NAME ioctl_cmd, void *params)
+	       unsigned int ioctl_cmd, unsigned long *params)
 {
 	int ret = 0;
+	enum DDP_IOCTL_NAME ioctl = (enum DDP_IOCTL_NAME)ioctl_cmd;
 	unsigned int idx = rdma_index(module);
 
-	switch (ioctl_cmd) {
+	switch (ioctl) {
 	case DDP_RDMA_GOLDEN_SETTING:
 	{
 		struct disp_ddp_path_config *pConfig;
@@ -1332,6 +1333,7 @@ struct DDP_MODULE_DRIVER ddp_driver_rdma = {
 	.build_cmdq = rdma_build_cmdq,
 	.set_lcm_utils = NULL,
 	.enable_irq = rdma_enable_irq,
-	.ioctl = rdma_ioctl,
+	.ioctl = (int (*)(enum DISP_MODULE_ENUM, void *,
+			  enum DDP_IOCTL_NAME, void *))rdma_ioctl,
 	.switch_to_nonsec = NULL,
 };

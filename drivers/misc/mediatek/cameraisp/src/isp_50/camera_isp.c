@@ -526,7 +526,7 @@ struct ISP_IRQ_ERR_WAN_CNT_STRUCT {
 };
 
 static int FirstUnusedIrqUserKey = 1;
-
+#define USERKEY_STR_LEN 128
 
 struct UserKeyInfo {
 	/* name for the user that register a userKey */
@@ -2101,11 +2101,6 @@ static int ISP_WaitIrq(struct ISP_WAIT_IRQ_STRUCT *WaitIrq)
 	usec = do_div(sec, 1000000);    /* sec and usec */
 	time_getrequest.tv_usec = (unsigned int)usec;
 	time_getrequest.tv_sec = (unsigned int)sec;
-
-	if (idx >= 32 || idx < 0) {
-		LOG_NOTICE("WaitIrq: idx error(%d)", idx);
-		return -EFAULT;
-	}
 
 	if (WaitIrq->Type >= ISP_IRQ_TYPE_AMOUNT ||
 	    WaitIrq->Type < 0) {
@@ -8281,7 +8276,6 @@ irqreturn_t ISP_Irq_CAM(enum ISP_IRQ_TYPE_ENUM irq_module)
 				'A'+cardinalNum, sof_count[module],
 				cur_v_cnt);
 		}
-#ifndef CONFIG_MTK_CAMERA_ISP_SKIP_VIR_CQCNT_CHECK
 		if ((ISP_RD32(CAM_REG_CTL_SPARE2(reg_module)) % 0x100)
 			!= g_virtual_cq_cnt[module]) {
 			IrqStatus &= ~SOF_INT_ST;
@@ -8292,7 +8286,6 @@ irqreturn_t ISP_Irq_CAM(enum ISP_IRQ_TYPE_ENUM irq_module)
 				g_virtual_cq_cnt[module],
 				IrqStatus);
 		}
-#endif
 		/* During SOF, re-enable that err/warn irq had been marked and
 		 * reset IrqCntInfo
 		 */

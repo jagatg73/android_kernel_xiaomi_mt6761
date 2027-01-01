@@ -60,23 +60,14 @@ static int xfrm6_get_saddr(struct net *net, int oif,
 {
 	struct dst_entry *dst;
 	struct net_device *dev;
-	struct inet6_dev *idev;
-	int err;
 
 	dst = xfrm6_dst_lookup(net, 0, oif, NULL, daddr, mark);
 	if (IS_ERR(dst))
 		return -EHOSTUNREACH;
 
-	idev = ip6_dst_idev(dst);
-	if (!idev) {
-		dst_release(dst);
-		return -EHOSTUNREACH;
-	}
-	dev = idev->dev;
-	err = ipv6_dev_get_saddr(dev_net(dev), dev, &daddr->in6, 0, &saddr->in6);
+	dev = ip6_dst_idev(dst)->dev;
+	ipv6_dev_get_saddr(dev_net(dev), dev, &daddr->in6, 0, &saddr->in6);
 	dst_release(dst);
-	if (err)
-		return -EHOSTUNREACH;
 	return 0;
 }
 
@@ -163,7 +154,7 @@ _decode_session6(struct sk_buff *skb, struct flowi *fl, int reverse)
 		switch (nexthdr) {
 		case NEXTHDR_FRAGMENT:
 			onlyproto = 1;
-			fallthrough;
+			/* fall through */
 		case NEXTHDR_ROUTING:
 		case NEXTHDR_HOP:
 		case NEXTHDR_DEST:
@@ -252,11 +243,11 @@ static void xfrm6_dst_destroy(struct dst_entry *dst)
 {
 	struct xfrm_dst *xdst = (struct xfrm_dst *)dst;
 
+	if (likely(xdst->u.rt6.rt6i_idev))
+		in6_dev_put(xdst->u.rt6.rt6i_idev);
 	dst_destroy_metrics_generic(dst);
 	if (xdst->u.rt6.rt6i_uncached_list)
 		rt6_uncached_list_del(&xdst->u.rt6);
-	if (likely(xdst->u.rt6.rt6i_idev))
-		in6_dev_put(xdst->u.rt6.rt6i_idev);
 	xfrm_dst_destroy(xdst);
 }
 
@@ -425,13 +416,9 @@ int __init xfrm6_init(void)
 	if (ret)
 		goto out_state;
 
-	ret = register_pernet_subsys(&xfrm6_net_ops);
-	if (ret)
-		goto out_protocol;
+	register_pernet_subsys(&xfrm6_net_ops);
 out:
 	return ret;
-out_protocol:
-	xfrm6_protocol_fini();
 out_state:
 	xfrm6_state_fini();
 out_policy:

@@ -360,7 +360,8 @@ int prim_disp_request_hrt_bw(int overlap_num,
 	} else
 		has_hrt_bw = 1;
 
-	bw_base = layering_get_frame_bw(active_cfg);
+	//bw_base = layering_get_frame_bw(active_cfg);
+	bw_base = layering_get_frame_bw();
 
 	bw_base /= 2;
 

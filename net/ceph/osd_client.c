@@ -1422,7 +1422,6 @@ static enum calc_target_result calc_target(struct ceph_osd_client *osdc,
 	struct ceph_pg_pool_info *pi;
 	struct ceph_pg pgid, last_pgid;
 	struct ceph_osds up, acting;
-	bool should_be_paused;
 	bool force_resend = false;
 	bool unpaused = false;
 	bool legacy_change = false;
@@ -1489,16 +1488,10 @@ static enum calc_target_result calc_target(struct ceph_osd_client *osdc,
 				 &last_pgid))
 		force_resend = true;
 
-	should_be_paused = target_should_be_paused(osdc, t, pi);
-	if (t->paused && !should_be_paused) {
+	if (t->paused && !target_should_be_paused(osdc, t, pi)) {
+		t->paused = false;
 		unpaused = true;
 	}
-	if (t->paused != should_be_paused) {
-		dout("%s t %p paused %d -> %d\n", __func__, t, t->paused,
-		     should_be_paused);
-		t->paused = should_be_paused;
-	}
-
 	legacy_change = ceph_pg_compare(&t->pgid, &pgid) ||
 			ceph_osds_changed(&t->acting, &acting, any_change);
 	if (t->pg_num)
@@ -3144,24 +3137,17 @@ static int linger_reg_commit_wait(struct ceph_osd_linger_request *lreq)
 	int ret;
 
 	dout("%s lreq %p linger_id %llu\n", __func__, lreq, lreq->linger_id);
-	ret = wait_for_completion_killable(&lreq->reg_commit_wait);
+	ret = wait_for_completion_interruptible(&lreq->reg_commit_wait);
 	return ret ?: lreq->reg_commit_error;
 }
 
-static int linger_notify_finish_wait(struct ceph_osd_linger_request *lreq,
-				     unsigned long timeout)
+static int linger_notify_finish_wait(struct ceph_osd_linger_request *lreq)
 {
-	long left;
+	int ret;
 
 	dout("%s lreq %p linger_id %llu\n", __func__, lreq, lreq->linger_id);
-	left = wait_for_completion_killable_timeout(&lreq->notify_finish_wait,
-						ceph_timeout_jiffies(timeout));
-	if (left <= 0)
-		left = left ?: -ETIMEDOUT;
-	else
-		left = lreq->notify_finish_error; /* completed */
-
-	return left;
+	ret = wait_for_completion_interruptible(&lreq->notify_finish_wait);
+	return ret ?: lreq->notify_finish_error;
 }
 
 /*
@@ -4774,8 +4760,7 @@ int ceph_osdc_notify(struct ceph_osd_client *osdc,
 
 	ret = linger_reg_commit_wait(lreq);
 	if (!ret)
-		ret = linger_notify_finish_wait(lreq,
-				 msecs_to_jiffies(2 * timeout * MSEC_PER_SEC));
+		ret = linger_notify_finish_wait(lreq);
 	else
 		dout("lreq %p failed to initiate notify %d\n", lreq, ret);
 
@@ -4859,7 +4844,7 @@ static int decode_watchers(void **p, void *end,
 	if (ret)
 		return ret;
 
-	ceph_decode_32_safe(p, end, *num_watchers, bad);
+	*num_watchers = ceph_decode_32(p);
 	*watchers = kcalloc(*num_watchers, sizeof(**watchers), GFP_NOIO);
 	if (!*watchers)
 		return -ENOMEM;
@@ -4873,9 +4858,6 @@ static int decode_watchers(void **p, void *end,
 	}
 
 	return 0;
-
-bad:
-	return -EINVAL;
 }
 
 /*

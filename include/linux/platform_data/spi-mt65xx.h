@@ -2,7 +2,6 @@
  *  MTK SPI bus driver definitions
  *
  * Copyright (c) 2015 MediaTek Inc.
- * Copyright (C) 2021 XiaoMi, Inc.
  * Author: Leilk Liu <leilk.liu@mediatek.com>
  *
  * This program is free software; you can redistribute it and/or modify
@@ -17,7 +16,6 @@
 struct mtk_chip_config {
 	u32 tx_mlsb;
 	u32 rx_mlsb;
-	u32 cs_pol;
 	u32 sample_sel;
 	u32 cs_pol;
 

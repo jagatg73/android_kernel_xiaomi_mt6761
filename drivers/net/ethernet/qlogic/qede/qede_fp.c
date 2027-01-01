@@ -731,9 +731,6 @@ qede_build_skb(struct qede_rx_queue *rxq,
 	buf = page_address(bd->data) + bd->page_offset;
 	skb = build_skb(buf, rxq->rx_buf_seg_size);
 
-	if (unlikely(!skb))
-		return NULL;
-
 	skb_reserve(skb, pad);
 	skb_put(skb, len);
 
@@ -749,9 +746,6 @@ qede_tpa_rx_build_skb(struct qede_dev *edev,
 	struct sk_buff *skb;
 
 	skb = qede_build_skb(rxq, bd, len, pad);
-	if (unlikely(!skb))
-		return NULL;
-
 	bd->page_offset += rxq->rx_buf_seg_size;
 
 	if (bd->page_offset == PAGE_SIZE) {
@@ -800,8 +794,6 @@ qede_rx_build_skb(struct qede_dev *edev,
 	}
 
 	skb = qede_build_skb(rxq, bd, len, pad);
-	if (unlikely(!skb))
-		return NULL;
 
 	if (unlikely(qede_realloc_rx_buffer(rxq, bd))) {
 		/* Incr page ref count to reuse on allocation failure so
@@ -835,7 +827,6 @@ static void qede_tpa_start(struct qede_dev *edev,
 					      pad, false);
 	tpa_info->buffer.page_offset = sw_rx_data_cons->page_offset;
 	tpa_info->buffer.mapping = sw_rx_data_cons->mapping;
-	tpa_info->buffer.data = sw_rx_data_cons->data;
 
 	if (unlikely(!tpa_info->skb)) {
 		DP_NOTICE(edev, "Failed to allocate SKB for gro\n");
@@ -1615,13 +1606,6 @@ netdev_tx_t qede_start_xmit(struct sk_buff *skb, struct net_device *ndev)
 			data_split = true;
 		}
 	} else {
-		if (unlikely(skb->len > ETH_TX_MAX_NON_LSO_PKT_LEN)) {
-			DP_ERR(edev, "Unexpected non LSO skb length = 0x%x\n", skb->len);
-			qede_free_failed_tx_pkt(txq, first_bd, 0, false);
-			qede_update_tx_producer(txq);
-			return NETDEV_TX_OK;
-		}
-
 		val |= ((skb->len & ETH_TX_DATA_1ST_BD_PKT_LEN_MASK) <<
 			 ETH_TX_DATA_1ST_BD_PKT_LEN_SHIFT);
 	}

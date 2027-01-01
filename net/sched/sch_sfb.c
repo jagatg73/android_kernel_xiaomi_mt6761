@@ -134,20 +134,20 @@ static void increment_one_qlen(u32 sfbhash, u32 slot, struct sfb_sched_data *q)
 
 		sfbhash >>= SFB_BUCKET_SHIFT;
 		if (b[hash].qlen < 0xFFFF)
-			WRITE_ONCE(b[hash].qlen, b[hash].qlen + 1);
+			b[hash].qlen++;
 		b += SFB_NUMBUCKETS; /* next level */
 	}
 }
 
-static void increment_qlen(const struct sfb_skb_cb *cb, struct sfb_sched_data *q)
+static void increment_qlen(const struct sk_buff *skb, struct sfb_sched_data *q)
 {
 	u32 sfbhash;
 
-	sfbhash = cb->hashes[0];
+	sfbhash = sfb_hash(skb, 0);
 	if (sfbhash)
 		increment_one_qlen(sfbhash, 0, q);
 
-	sfbhash = cb->hashes[1];
+	sfbhash = sfb_hash(skb, 1);
 	if (sfbhash)
 		increment_one_qlen(sfbhash, 1, q);
 }
@@ -163,7 +163,7 @@ static void decrement_one_qlen(u32 sfbhash, u32 slot,
 
 		sfbhash >>= SFB_BUCKET_SHIFT;
 		if (b[hash].qlen > 0)
-			WRITE_ONCE(b[hash].qlen, b[hash].qlen - 1);
+			b[hash].qlen--;
 		b += SFB_NUMBUCKETS; /* next level */
 	}
 }
@@ -183,12 +183,12 @@ static void decrement_qlen(const struct sk_buff *skb, struct sfb_sched_data *q)
 
 static void decrement_prob(struct sfb_bucket *b, struct sfb_sched_data *q)
 {
-	WRITE_ONCE(b->p_mark, prob_minus(b->p_mark, q->decrement));
+	b->p_mark = prob_minus(b->p_mark, q->decrement);
 }
 
 static void increment_prob(struct sfb_bucket *b, struct sfb_sched_data *q)
 {
-	WRITE_ONCE(b->p_mark, prob_plus(b->p_mark, q->increment));
+	b->p_mark = prob_plus(b->p_mark, q->increment);
 }
 
 static void sfb_zero_all_buckets(struct sfb_sched_data *q)
@@ -206,14 +206,11 @@ static u32 sfb_compute_qlen(u32 *prob_r, u32 *avgpm_r, const struct sfb_sched_da
 	const struct sfb_bucket *b = &q->bins[q->slot].bins[0][0];
 
 	for (i = 0; i < SFB_LEVELS * SFB_NUMBUCKETS; i++) {
-		u32 b_qlen = READ_ONCE(b->qlen);
-		u32 b_mark = READ_ONCE(b->p_mark);
-
-		if (qlen < b_qlen)
-			qlen = b_qlen;
-		totalpm += b_mark;
-		if (prob < b_mark)
-			prob = b_mark;
+		if (qlen < b->qlen)
+			qlen = b->qlen;
+		totalpm += b->p_mark;
+		if (prob < b->p_mark)
+			prob = b->p_mark;
 		b++;
 	}
 	*prob_r = prob;
@@ -288,10 +285,8 @@ static int sfb_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 {
 
 	struct sfb_sched_data *q = qdisc_priv(sch);
-	unsigned int len = qdisc_pkt_len(skb);
 	struct Qdisc *child = q->qdisc;
 	struct tcf_proto *fl;
-	struct sfb_skb_cb cb;
 	int i;
 	u32 p_min = ~0;
 	u32 minqlen = ~0;
@@ -301,8 +296,7 @@ static int sfb_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 
 	if (unlikely(sch->q.qlen >= q->limit)) {
 		qdisc_qstats_overlimit(sch);
-		WRITE_ONCE(q->stats.queuedrop,
-			   q->stats.queuedrop + 1);
+		q->stats.queuedrop++;
 		goto drop;
 	}
 
@@ -355,8 +349,7 @@ static int sfb_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 
 	if (unlikely(minqlen >= q->max)) {
 		qdisc_qstats_overlimit(sch);
-		WRITE_ONCE(q->stats.bucketdrop,
-			   q->stats.bucketdrop + 1);
+		q->stats.bucketdrop++;
 		goto drop;
 	}
 
@@ -382,8 +375,7 @@ static int sfb_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 		}
 		if (sfb_rate_limit(skb, q)) {
 			qdisc_qstats_overlimit(sch);
-			WRITE_ONCE(q->stats.penaltydrop,
-				   q->stats.penaltydrop + 1);
+			q->stats.penaltydrop++;
 			goto drop;
 		}
 		goto enqueue;
@@ -398,31 +390,26 @@ static int sfb_enqueue(struct sk_buff *skb, struct Qdisc *sch,
 			 * In either case, we want to start dropping packets.
 			 */
 			if (r < (p_min - SFB_MAX_PROB / 2) * 2) {
-				WRITE_ONCE(q->stats.earlydrop,
-					   q->stats.earlydrop + 1);
+				q->stats.earlydrop++;
 				goto drop;
 			}
 		}
 		if (INET_ECN_set_ce(skb)) {
-			WRITE_ONCE(q->stats.marked,
-				   q->stats.marked + 1);
+			q->stats.marked++;
 		} else {
-			WRITE_ONCE(q->stats.earlydrop,
-				   q->stats.earlydrop + 1);
+			q->stats.earlydrop++;
 			goto drop;
 		}
 	}
 
 enqueue:
-	memcpy(&cb, sfb_skb_cb(skb), sizeof(cb));
 	ret = qdisc_enqueue(skb, child, to_free);
 	if (likely(ret == NET_XMIT_SUCCESS)) {
-		sch->qstats.backlog += len;
+		qdisc_qstats_backlog_inc(sch, skb);
 		sch->q.qlen++;
-		increment_qlen(&cb, q);
+		increment_qlen(skb, q);
 	} else if (net_xmit_drop_count(ret)) {
-		WRITE_ONCE(q->stats.childdrop,
-			   q->stats.childdrop + 1);
+		q->stats.childdrop++;
 		qdisc_qstats_drop(sch);
 	}
 	return ret;
@@ -443,7 +430,7 @@ static struct sk_buff *sfb_dequeue(struct Qdisc *sch)
 	struct Qdisc *child = q->qdisc;
 	struct sk_buff *skb;
 
-	skb = qdisc_dequeue_peeked(child);
+	skb = child->dequeue(q->qdisc);
 
 	if (skb) {
 		qdisc_bstats_update(sch, skb);
@@ -483,7 +470,7 @@ static void sfb_destroy(struct Qdisc *sch)
 	struct sfb_sched_data *q = qdisc_priv(sch);
 
 	tcf_block_put(q->block);
-	qdisc_put(q->qdisc);
+	qdisc_destroy(q->qdisc);
 }
 
 static const struct nla_policy sfb_policy[TCA_SFB_MAX + 1] = {
@@ -513,8 +500,7 @@ static int sfb_change(struct Qdisc *sch, struct nlattr *opt,
 	int err;
 
 	if (opt) {
-		err = nla_parse_nested_deprecated(tb, TCA_SFB_MAX, opt,
-						  sfb_policy, NULL);
+		err = nla_parse_nested(tb, TCA_SFB_MAX, opt, sfb_policy, NULL);
 		if (err < 0)
 			return -EINVAL;
 
@@ -538,7 +524,7 @@ static int sfb_change(struct Qdisc *sch, struct nlattr *opt,
 
 	qdisc_tree_reduce_backlog(q->qdisc, q->qdisc->q.qlen,
 				  q->qdisc->qstats.backlog);
-	qdisc_put(q->qdisc);
+	qdisc_destroy(q->qdisc);
 	q->qdisc = child;
 
 	q->rehash_interval = msecs_to_jiffies(ctl->rehash_interval);
@@ -596,7 +582,7 @@ static int sfb_dump(struct Qdisc *sch, struct sk_buff *skb)
 	};
 
 	sch->qstats.backlog = q->qdisc->qstats.backlog;
-	opts = nla_nest_start_noflag(skb, TCA_OPTIONS);
+	opts = nla_nest_start(skb, TCA_OPTIONS);
 	if (opts == NULL)
 		goto nla_put_failure;
 	if (nla_put(skb, TCA_SFB_PARMS, sizeof(opt), &opt))
@@ -612,12 +598,12 @@ static int sfb_dump_stats(struct Qdisc *sch, struct gnet_dump *d)
 {
 	struct sfb_sched_data *q = qdisc_priv(sch);
 	struct tc_sfb_xstats st = {
-		.earlydrop = READ_ONCE(q->stats.earlydrop),
-		.penaltydrop = READ_ONCE(q->stats.penaltydrop),
-		.bucketdrop = READ_ONCE(q->stats.bucketdrop),
-		.queuedrop = READ_ONCE(q->stats.queuedrop),
-		.childdrop = READ_ONCE(q->stats.childdrop),
-		.marked = READ_ONCE(q->stats.marked),
+		.earlydrop = q->stats.earlydrop,
+		.penaltydrop = q->stats.penaltydrop,
+		.bucketdrop = q->stats.bucketdrop,
+		.queuedrop = q->stats.queuedrop,
+		.childdrop = q->stats.childdrop,
+		.marked = q->stats.marked,
 	};
 
 	st.maxqlen = sfb_compute_qlen(&st.maxprob, &st.avgprob, q);

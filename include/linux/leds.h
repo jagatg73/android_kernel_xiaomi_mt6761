@@ -2,7 +2,6 @@
  * Driver model for leds and led triggers
  *
  * Copyright (C) 2005 John Lenz <lenz@cs.wisc.edu>
- * Copyright (C) 2021 XiaoMi, Inc.
  * Copyright (C) 2005 Richard Purdie <rpurdie@openedhand.com>
  *
  * This program is free software; you can redistribute it and/or modify
@@ -27,21 +26,12 @@ struct device;
  * LED Core
  */
 
-#ifdef FACTORY_VERSION_ENABLE
-	enum led_brightness {
+enum led_brightness {
 	LED_OFF		= 0,
 	LED_ON		= 1,
 	LED_HALF	= 1023,
 	LED_FULL	= 2047,
 };
-#else
-	enum led_brightness {
-	LED_OFF		= 0,
-	LED_ON		= 1,
-	LED_HALF	= 1023,
-	LED_FULL	= 2047,
-};
-#endif
 
 struct led_classdev {
 	const char		*name;
@@ -129,7 +119,7 @@ struct led_classdev {
 	struct kernfs_node	*brightness_hw_changed_kn;
 #endif
 
-	/* Ensures consistent access to the LED class device */
+	/* Ensures consistent access to the LED Flash Class device */
 	struct mutex		led_access;
 };
 

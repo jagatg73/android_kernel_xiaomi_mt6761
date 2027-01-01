@@ -445,9 +445,6 @@ static struct proc_dir_entry *__proc_create(struct proc_dir_entry **parent,
 	proc_set_user(ent, (*parent)->uid, (*parent)->gid);
 
 	ent->proc_dops = &proc_misc_dentry_ops;
-	/* Revalidate everything under /proc/${pid}/net */
-	if ((*parent)->proc_dops == &proc_net_dentry_ops)
-		pde_force_lookup(ent);
 
 out:
 	return ent;
@@ -670,12 +667,6 @@ void pde_put(struct proc_dir_entry *pde)
 	}
 }
 
-static void pde_erase(struct proc_dir_entry *pde, struct proc_dir_entry *parent)
-{
-	rb_erase(&pde->subdir_node, &parent->subdir);
-	RB_CLEAR_NODE(&pde->subdir_node);
-}
-
 /*
  * Remove a /proc entry and free it if it's not currently in use.
  */
@@ -694,7 +685,7 @@ void remove_proc_entry(const char *name, struct proc_dir_entry *parent)
 
 	de = pde_subdir_find(parent, fn, len);
 	if (de) {
-		pde_erase(de, parent);
+		rb_erase(&de->subdir_node, &parent->subdir);
 		if (S_ISDIR(de->mode)) {
 			parent->nlink--;
 		}
@@ -732,13 +723,13 @@ int remove_proc_subtree(const char *name, struct proc_dir_entry *parent)
 		write_unlock(&proc_subdir_lock);
 		return -ENOENT;
 	}
-	pde_erase(root, parent);
+	rb_erase(&root->subdir_node, &parent->subdir);
 
 	de = root;
 	while (1) {
 		next = pde_subdir_first(de);
 		if (next) {
-			pde_erase(next, de);
+			rb_erase(&next->subdir_node, &de->subdir);
 			de = next;
 			continue;
 		}

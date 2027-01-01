@@ -544,11 +544,7 @@ static __be32 *xdr_get_next_encode_buffer(struct xdr_stream *xdr,
 	 */
 	xdr->p = (void *)p + frag2bytes;
 	space_left = xdr->buf->buflen - xdr->buf->len;
-	if (space_left - frag1bytes >= PAGE_SIZE)
-		xdr->end = (void *)p + PAGE_SIZE;
-	else
-		xdr->end = (void *)p + space_left - frag1bytes;
-
+	xdr->end = (void *)p + min_t(int, space_left, PAGE_SIZE);
 	xdr->buf->page_len += frag2bytes;
 	xdr->buf->len += nbytes;
 	return p;
@@ -1113,7 +1109,7 @@ void xdr_buf_trim(struct xdr_buf *buf, unsigned int len)
 		trim -= cur;
 	}
 fix_len:
-	buf->len -= min_t(unsigned int, buf->len, len - trim);
+	buf->len -= (len - trim);
 }
 EXPORT_SYMBOL_GPL(xdr_buf_trim);
 

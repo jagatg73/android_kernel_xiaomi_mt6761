@@ -164,14 +164,10 @@
 #define XILINX_DMA_REG_BTT		0x28
 
 /* AXI DMA Specific Masks/Bit fields */
-#define XILINX_DMA_MAX_TRANS_LEN_MIN	8
-#define XILINX_DMA_MAX_TRANS_LEN_MAX	23
-#define XILINX_DMA_V2_MAX_TRANS_LEN_MAX	26
+#define XILINX_DMA_MAX_TRANS_LEN	GENMASK(22, 0)
 #define XILINX_DMA_CR_COALESCE_MAX	GENMASK(23, 16)
-#define XILINX_DMA_CR_DELAY_MAX		GENMASK(31, 24)
 #define XILINX_DMA_CR_CYCLIC_BD_EN_MASK	BIT(4)
 #define XILINX_DMA_CR_COALESCE_SHIFT	16
-#define XILINX_DMA_CR_DELAY_SHIFT	24
 #define XILINX_DMA_BD_SOP		BIT(27)
 #define XILINX_DMA_BD_EOP		BIT(26)
 #define XILINX_DMA_COALESCE_MAX		255
@@ -336,7 +332,6 @@ struct xilinx_dma_tx_descriptor {
  * @genlock: Support genlock mode
  * @err: Channel has errors
  * @idle: Check for channel idle
- * @terminating: Check for channel being synchronized by user
  * @tasklet: Cleanup work after irq
  * @config: Device configuration info
  * @flush_on_fsync: Flush on Frame sync
@@ -352,7 +347,6 @@ struct xilinx_dma_tx_descriptor {
  * @stop_transfer: Differentiate b/w DMA IP's quiesce
  * @tdest: TDEST value for mcdma
  * @has_vflip: S2MM vertical flip
- * @irq_delay: Interrupt delay timeout
  */
 struct xilinx_dma_chan {
 	struct xilinx_dma_device *xdev;
@@ -375,7 +369,6 @@ struct xilinx_dma_chan {
 	bool genlock;
 	bool err;
 	bool idle;
-	bool terminating;
 	struct tasklet_struct tasklet;
 	struct xilinx_vdma_config config;
 	bool flush_on_fsync;
@@ -391,7 +384,6 @@ struct xilinx_dma_chan {
 	int (*stop_transfer)(struct xilinx_dma_chan *chan);
 	u16 tdest;
 	bool has_vflip;
-	u8 irq_delay;
 };
 
 /**
@@ -434,7 +426,6 @@ struct xilinx_dma_config {
  * @rxs_clk: DMA s2mm stream clock
  * @nr_channels: Number of channels DMA device supports
  * @chan_id: DMA channel identifier
- * @max_buffer_len: Max buffer length
  */
 struct xilinx_dma_device {
 	void __iomem *regs;
@@ -454,7 +445,6 @@ struct xilinx_dma_device {
 	struct clk *rxs_clk;
 	u32 nr_channels;
 	u32 chan_id;
-	u32 max_buffer_len;
 };
 
 /* Macros */
@@ -625,25 +615,15 @@ xilinx_axidma_alloc_tx_segment(struct xilinx_dma_chan *chan)
 	return segment;
 }
 
-static void xilinx_dma_clean_hw_desc(struct xilinx_dma_chan *chan,
-				     struct xilinx_axidma_tx_segment *segment)
+static void xilinx_dma_clean_hw_desc(struct xilinx_axidma_desc_hw *hw)
 {
-	dma_addr_t next;
-	u32 i;
+	u32 next_desc = hw->next_desc;
+	u32 next_desc_msb = hw->next_desc_msb;
 
-	/*
-	 * Restore the buffer descriptor's next descriptor pointer to the value
-	 * set up in xilinx_dma_alloc_chan_resources(). Otherwise using the DMA
-	 * in cyclic mode leaves the next descriptor pointer altered and
-	 * prevents subsequent non-cyclic transfers.
-	 */
-	i = segment - chan->seg_v;
-	next = chan->seg_p +
-	       sizeof(*chan->seg_v) * ((i + 1) % XILINX_DMA_NUM_DESCS);
+	memset(hw, 0, sizeof(struct xilinx_axidma_desc_hw));
 
-	memset(&segment->hw, 0, sizeof(segment->hw));
-	segment->hw.next_desc = lower_32_bits(next);
-	segment->hw.next_desc_msb = upper_32_bits(next);
+	hw->next_desc = next_desc;
+	hw->next_desc_msb = next_desc_msb;
 }
 
 /**
@@ -654,7 +634,7 @@ static void xilinx_dma_clean_hw_desc(struct xilinx_dma_chan *chan,
 static void xilinx_dma_free_tx_segment(struct xilinx_dma_chan *chan,
 				struct xilinx_axidma_tx_segment *segment)
 {
-	xilinx_dma_clean_hw_desc(chan, segment);
+	xilinx_dma_clean_hw_desc(&segment->hw);
 
 	list_add_tail(&segment->node, &chan->free_seg_list);
 }
@@ -767,9 +747,9 @@ static void xilinx_dma_free_descriptors(struct xilinx_dma_chan *chan)
 
 	spin_lock_irqsave(&chan->lock, flags);
 
+	xilinx_dma_free_desc_list(chan, &chan->pending_list);
 	xilinx_dma_free_desc_list(chan, &chan->done_list);
 	xilinx_dma_free_desc_list(chan, &chan->active_list);
-	xilinx_dma_free_desc_list(chan, &chan->pending_list);
 
 	spin_unlock_irqrestore(&chan->lock, flags);
 }
@@ -863,13 +843,6 @@ static void xilinx_dma_chan_desc_cleanup(struct xilinx_dma_chan *chan)
 		/* Run any dependencies, then free the descriptor */
 		dma_run_dependencies(&desc->async_tx);
 		xilinx_dma_free_tx_descriptor(chan, desc);
-
-		/*
-		 * While we ran a callback the user called a terminate function,
-		 * which takes care of cleaning up any remaining descriptors
-		 */
-		if (chan->terminating)
-			break;
 	}
 
 	spin_unlock_irqrestore(&chan->lock, flags);
@@ -972,30 +945,19 @@ static int xilinx_dma_alloc_chan_resources(struct dma_chan *dchan)
 
 	dma_cookie_init(dchan);
 
+	if (chan->xdev->dma_config->dmatype == XDMA_TYPE_AXIDMA) {
+		/* For AXI DMA resetting once channel will reset the
+		 * other channel as well so enable the interrupts here.
+		 */
+		dma_ctrl_set(chan, XILINX_DMA_REG_DMACR,
+			      XILINX_DMA_DMAXR_ALL_IRQ_MASK);
+	}
+
 	if ((chan->xdev->dma_config->dmatype == XDMA_TYPE_CDMA) && chan->has_sg)
 		dma_ctrl_set(chan, XILINX_DMA_REG_DMACR,
 			     XILINX_CDMA_CR_SGMODE);
 
 	return 0;
-}
-
-/**
- * xilinx_dma_calc_copysize - Calculate the amount of data to copy
- * @chan: Driver specific DMA channel
- * @size: Total data that needs to be copied
- * @done: Amount of data that has been already copied
- *
- * Return: Amount of data that has to be copied
- */
-static int xilinx_dma_calc_copysize(struct xilinx_dma_chan *chan,
-				    int size, int done)
-{
-	size_t copy;
-
-	copy = min_t(size_t, size - done,
-		     chan->xdev->max_buffer_len);
-
-	return copy;
 }
 
 /**
@@ -1031,7 +993,7 @@ static enum dma_status xilinx_dma_tx_status(struct dma_chan *dchan,
 			list_for_each_entry(segment, &desc->segments, node) {
 				hw = &segment->hw;
 				residue += (hw->control - hw->status) &
-					   chan->xdev->max_buffer_len;
+					   XILINX_DMA_MAX_TRANS_LEN;
 			}
 		}
 		spin_unlock_irqrestore(&chan->lock, flags);
@@ -1291,7 +1253,7 @@ static void xilinx_cdma_start_transfer(struct xilinx_dma_chan *chan)
 
 		/* Start the transfer */
 		dma_ctrl_write(chan, XILINX_DMA_REG_BTT,
-				hw->control & chan->xdev->max_buffer_len);
+				hw->control & XILINX_DMA_MAX_TRANS_LEN);
 	}
 
 	list_splice_tail_init(&chan->pending_list, &chan->active_list);
@@ -1312,29 +1274,8 @@ static void xilinx_dma_start_transfer(struct xilinx_dma_chan *chan)
 	if (chan->err)
 		return;
 
-	if (list_empty(&chan->pending_list)) {
-		if (chan->cyclic) {
-			struct xilinx_dma_tx_descriptor *desc;
-			struct list_head *entry;
-
-			desc = list_last_entry(&chan->done_list,
-					       struct xilinx_dma_tx_descriptor, node);
-			list_for_each(entry, &desc->segments) {
-				struct xilinx_axidma_tx_segment *axidma_seg;
-				struct xilinx_axidma_desc_hw *axidma_hw;
-				axidma_seg = list_entry(entry,
-							struct xilinx_axidma_tx_segment,
-							node);
-				axidma_hw = &axidma_seg->hw;
-				axidma_hw->status = 0;
-			}
-
-			list_splice_tail_init(&chan->done_list, &chan->active_list);
-			chan->desc_pendingcount = 0;
-			chan->idle = false;
-		}
+	if (list_empty(&chan->pending_list))
 		return;
-	}
 
 	if (!chan->idle)
 		return;
@@ -1358,10 +1299,6 @@ static void xilinx_dma_start_transfer(struct xilinx_dma_chan *chan)
 	if (chan->has_sg && !chan->xdev->mcdma)
 		xilinx_write(chan, XILINX_DMA_REG_CURDESC,
 			     head_desc->async_tx.phys);
-	reg  &= ~XILINX_DMA_CR_DELAY_MAX;
-	reg  |= chan->irq_delay << XILINX_DMA_CR_DELAY_SHIFT;
-	reg |= XILINX_DMA_DMAXR_ALL_IRQ_MASK;
-	dma_ctrl_write(chan, XILINX_DMA_REG_DMACR, reg);
 
 	if (chan->has_sg && chan->xdev->mcdma) {
 		if (chan->direction == DMA_MEM_TO_DEV) {
@@ -1419,7 +1356,7 @@ static void xilinx_dma_start_transfer(struct xilinx_dma_chan *chan)
 
 		/* Start the transfer */
 		dma_ctrl_write(chan, XILINX_DMA_REG_BTT,
-			       hw->control & chan->xdev->max_buffer_len);
+			       hw->control & XILINX_DMA_MAX_TRANS_LEN);
 	}
 
 	list_splice_tail_init(&chan->pending_list, &chan->active_list);
@@ -1562,8 +1499,15 @@ static irqreturn_t xilinx_dma_irq_handler(int irq, void *data)
 		}
 	}
 
-	if (status & (XILINX_DMA_DMASR_FRM_CNT_IRQ |
-		      XILINX_DMA_DMASR_DLY_CNT_IRQ)) {
+	if (status & XILINX_DMA_DMASR_DLY_CNT_IRQ) {
+		/*
+		 * Device takes too long to do the transfer when user requires
+		 * responsiveness.
+		 */
+		dev_dbg(chan->dev, "Inter-packet latency too long\n");
+	}
+
+	if (status & XILINX_DMA_DMASR_FRM_CNT_IRQ) {
 		spin_lock(&chan->lock);
 		xilinx_dma_complete_descriptor(chan);
 		chan->idle = true;
@@ -1667,8 +1611,6 @@ static dma_cookie_t xilinx_dma_tx_submit(struct dma_async_tx_descriptor *tx)
 
 	if (desc->cyclic)
 		chan->cyclic = true;
-
-	chan->terminating = false;
 
 	spin_unlock_irqrestore(&chan->lock, flags);
 
@@ -1776,7 +1718,7 @@ xilinx_cdma_prep_memcpy(struct dma_chan *dchan, dma_addr_t dma_dst,
 	struct xilinx_cdma_tx_segment *segment;
 	struct xilinx_cdma_desc_hw *hw;
 
-	if (!len || len > chan->xdev->max_buffer_len)
+	if (!len || len > XILINX_DMA_MAX_TRANS_LEN)
 		return NULL;
 
 	desc = xilinx_dma_alloc_tx_descriptor(chan);
@@ -1866,8 +1808,8 @@ static struct dma_async_tx_descriptor *xilinx_dma_prep_slave_sg(
 			 * Calculate the maximum number of bytes to transfer,
 			 * making sure it is less than the hw limit
 			 */
-			copy = xilinx_dma_calc_copysize(chan, sg_dma_len(sg),
-							sg_used);
+			copy = min_t(size_t, sg_dma_len(sg) - sg_used,
+				     XILINX_DMA_MAX_TRANS_LEN);
 			hw = &segment->hw;
 
 			/* Fill in the descriptor */
@@ -1971,8 +1913,8 @@ static struct dma_async_tx_descriptor *xilinx_dma_prep_dma_cyclic(
 			 * Calculate the maximum number of bytes to transfer,
 			 * making sure it is less than the hw limit
 			 */
-			copy = xilinx_dma_calc_copysize(chan, period_len,
-							sg_used);
+			copy = min_t(size_t, period_len - sg_used,
+				     XILINX_DMA_MAX_TRANS_LEN);
 			hw = &segment->hw;
 			xilinx_axidma_buf(chan, hw, buf_addr, sg_used,
 					  period_len * i);
@@ -2126,7 +2068,6 @@ static int xilinx_dma_terminate_all(struct dma_chan *dchan)
 	}
 
 	/* Remove and free all of the descriptors in the lists */
-	chan->terminating = true;
 	xilinx_dma_free_descriptors(chan);
 	chan->idle = true;
 
@@ -2471,8 +2412,6 @@ static int xilinx_dma_chan_probe(struct xilinx_dma_device *xdev,
 	/* Retrieve the channel properties from the device tree */
 	has_dre = of_property_read_bool(node, "xlnx,include-dre");
 
-	of_property_read_u8(node, "xlnx,irq-delay", &chan->irq_delay);
-
 	chan->genlock = of_property_read_bool(node, "xlnx,genlock-mode");
 
 	err = of_property_read_u32(node, "xlnx,datawidth", &value);
@@ -2533,8 +2472,6 @@ static int xilinx_dma_chan_probe(struct xilinx_dma_device *xdev,
 		dev_err(xdev->dev, "Invalid channel compatible node\n");
 		return -EINVAL;
 	}
-
-	xdev->common.directions |= BIT(chan->direction);
 
 	/* Request the interrupt */
 	chan->irq = irq_of_parse_and_map(node, 0);
@@ -2664,7 +2601,7 @@ static int xilinx_dma_probe(struct platform_device *pdev)
 	struct xilinx_dma_device *xdev;
 	struct device_node *child, *np = pdev->dev.of_node;
 	struct resource *io;
-	u32 num_frames, addr_width, len_width;
+	u32 num_frames, addr_width;
 	int i, err;
 
 	/* Allocate and initialize the DMA engine structure */
@@ -2691,30 +2628,13 @@ static int xilinx_dma_probe(struct platform_device *pdev)
 	/* Request and map I/O memory */
 	io = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	xdev->regs = devm_ioremap_resource(&pdev->dev, io);
-	if (IS_ERR(xdev->regs)) {
-		err = PTR_ERR(xdev->regs);
-		goto disable_clks;
-	}
+	if (IS_ERR(xdev->regs))
+		return PTR_ERR(xdev->regs);
+
 	/* Retrieve the DMA engine properties from the device tree */
 	xdev->has_sg = of_property_read_bool(node, "xlnx,include-sg");
-	xdev->max_buffer_len = GENMASK(XILINX_DMA_MAX_TRANS_LEN_MAX - 1, 0);
-
-	if (xdev->dma_config->dmatype == XDMA_TYPE_AXIDMA) {
+	if (xdev->dma_config->dmatype == XDMA_TYPE_AXIDMA)
 		xdev->mcdma = of_property_read_bool(node, "xlnx,mcdma");
-		if (!of_property_read_u32(node, "xlnx,sg-length-width",
-					  &len_width)) {
-			if (len_width < XILINX_DMA_MAX_TRANS_LEN_MIN ||
-			    len_width > XILINX_DMA_V2_MAX_TRANS_LEN_MAX) {
-				dev_warn(xdev->dev,
-					 "invalid xlnx,sg-length-width property value. Using default width\n");
-			} else {
-				if (len_width > XILINX_DMA_MAX_TRANS_LEN_MAX)
-					dev_warn(xdev->dev, "Please ensure that IP supports buffer length > 23 bits\n");
-				xdev->max_buffer_len =
-					GENMASK(len_width - 1, 0);
-			}
-		}
-	}
 
 	if (xdev->dma_config->dmatype == XDMA_TYPE_VDMA) {
 		err = of_property_read_u32(node, "xlnx,num-fstores",
@@ -2722,7 +2642,7 @@ static int xilinx_dma_probe(struct platform_device *pdev)
 		if (err < 0) {
 			dev_err(xdev->dev,
 				"missing xlnx,num-fstores property\n");
-			goto disable_clks;
+			return err;
 		}
 
 		err = of_property_read_u32(node, "xlnx,flush-fsync",
@@ -2742,11 +2662,7 @@ static int xilinx_dma_probe(struct platform_device *pdev)
 		xdev->ext_addr = false;
 
 	/* Set the dma mask bits */
-	err = dma_set_mask_and_coherent(xdev->dev, DMA_BIT_MASK(addr_width));
-	if (err < 0) {
-		dev_err(xdev->dev, "DMA mask error %d\n", err);
-		goto disable_clks;
-	}
+	dma_set_mask(xdev->dev, DMA_BIT_MASK(addr_width));
 
 	/* Initialize the DMA engine */
 	xdev->common.dev = &pdev->dev;
@@ -2787,10 +2703,8 @@ static int xilinx_dma_probe(struct platform_device *pdev)
 	/* Initialize the channels */
 	for_each_child_of_node(node, child) {
 		err = xilinx_dma_child_probe(xdev, child);
-		if (err < 0) {
-			of_node_put(child);
-			goto error;
-		}
+		if (err < 0)
+			goto disable_clks;
 	}
 
 	if (xdev->dma_config->dmatype == XDMA_TYPE_VDMA) {
@@ -2823,12 +2737,12 @@ static int xilinx_dma_probe(struct platform_device *pdev)
 
 	return 0;
 
+disable_clks:
+	xdma_disable_allclks(xdev);
 error:
 	for (i = 0; i < xdev->nr_channels; i++)
 		if (xdev->chan[i])
 			xilinx_dma_chan_remove(xdev->chan[i]);
-disable_clks:
-	xdma_disable_allclks(xdev);
 
 	return err;
 }

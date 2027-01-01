@@ -6,8 +6,6 @@
 #ifndef __MTK_CHARGER_TYPE_H__
 #define __MTK_CHARGER_TYPE_H__
 
-#include <linux/device.h>
-
 enum charger_type {
 	CHARGER_UNKNOWN = 0,
 	STANDARD_HOST,		/* USB : 450mA */
@@ -36,8 +34,7 @@ extern int register_charger_det_callback(int (*func)(int));
 #endif /*CONFIG_MTK_PUMP_EXPRESS_PLUS_30_SUPPORT*/
 
 #if defined(CONFIG_MACH_MT6877) || defined(CONFIG_MACH_MT6893) \
-	|| defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6785) \
-	|| defined(CONFIG_MACH_MT6853) || defined(CONFIG_MACH_MT6873)
+	||  defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6785)
 extern bool is_usb_rdy(struct device *dev);
 #else
 extern bool is_usb_rdy(void);

@@ -29,7 +29,6 @@ struct input_dev *kpd_input_dev;
 static struct dentry *kpd_droot;
 static struct dentry *kpd_dklog;
 unsigned long call_status;
-unsigned long long_press_is_reboot = 1;
 static bool kpd_suspend;
 static unsigned int kp_irqnr;
 static u32 kpd_keymap[KPD_NUM_KEYS];
@@ -50,8 +49,6 @@ static int kpd_pdrv_probe(struct platform_device *pdev);
 static int kpd_pdrv_suspend(struct platform_device *pdev, pm_message_t state);
 static int kpd_pdrv_resume(struct platform_device *pdev);
 static struct platform_driver kpd_pdrv;
-
-extern void long_press_reboot(unsigned long long_press_is_reboot);
 
 static void kpd_memory_setting(void)
 {
@@ -98,32 +95,8 @@ static ssize_t kpd_call_state_show(struct device_driver *ddri, char *buf)
 }
 
 static DRIVER_ATTR_RW(kpd_call_state);
-
-static ssize_t kpd_long_press_is_reboot_store(struct device_driver *ddri,
-		const char *buf, size_t count)
-{
-	int ret;
-
-	ret = kstrtoul(buf, 10, &long_press_is_reboot);
-
-	long_press_reboot(long_press_is_reboot);
-
-	return count;
-}
-
-static ssize_t kpd_long_press_is_reboot_show(struct device_driver *ddri, char *buf)
-{
-	ssize_t res;
-
-	res = snprintf(buf, PAGE_SIZE, "%ld\n", long_press_is_reboot);
-	return res;
-}
-
-static DRIVER_ATTR_RW(kpd_long_press_is_reboot);
-
 static struct driver_attribute *kpd_attr_list[] = {
 	&driver_attr_kpd_call_state,
-	&driver_attr_kpd_long_press_is_reboot,
 };
 
 
@@ -406,7 +379,6 @@ static int kpd_pdrv_probe(struct platform_device *pdev)
 	}
 
 	kpd_input_dev->name = KPD_NAME;
-	kpd_input_dev->phys = KPD_NAME;
 	kpd_input_dev->id.bustype = BUS_HOST;
 	kpd_input_dev->id.vendor = 0x2454;
 	kpd_input_dev->id.product = 0x6500;

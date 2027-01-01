@@ -605,11 +605,8 @@ static void mt_usb_enable(struct musb *musb)
 
 	flags = musb_readl(musb->mregs, USB_L1INTM);
 
-	/* only host mode need phy_power_on here*/
-	if(mtk_musb->is_host) {
-		DBG(0, "phy_power_on - host mode\n");
-		phy_power_on(glue->phy);
-	}
+	DBG(0, "phy_power_on\n");
+	phy_power_on(glue->phy);
 
 	/* update musb->power & mtk_usb_power in the same time */
 	musb->power = true;
@@ -633,11 +630,8 @@ static void mt_usb_disable(struct musb *musb)
 	if (musb->power == false)
 		return;
 
-	/* only host mode need phy_power_off here*/
-	if(mtk_musb->is_host) {
-		DBG(0, "phy_power_off - host mode\n");
-		phy_power_off(glue->phy);
-	}
+	DBG(0, "phy_power_off\n");
+	phy_power_off(glue->phy);
 
 	usb_enable_clock(false);
 	/* clock will unprepare when leave here */
