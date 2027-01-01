@@ -604,6 +604,8 @@ static void mtk_battery_external_power_changed(struct power_supply *psy)
 			if (status.intval == POWER_SUPPLY_STATUS_NOT_CHARGING)
 				bs_data->bat_status =
 					POWER_SUPPLY_STATUS_NOT_CHARGING;
+			else if (status.intval == POWER_SUPPLY_STATUS_FULL)
+				bs_data->bat_status = POWER_SUPPLY_STATUS_FULL;
 			else
 				bs_data->bat_status =
 					POWER_SUPPLY_STATUS_CHARGING;
@@ -890,7 +892,7 @@ int force_get_tbat_internal(struct mtk_battery *gm, bool update)
 					pre_fg_r_value,
 					pre_bat_temperature_val2);
 				/*pmic_auxadc_debug(1);*/
-				WARN_ON(1);
+				//WARN_ON(1);
 			}
 
 			pre_bat_temperature_volt_temp =

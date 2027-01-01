@@ -176,6 +176,12 @@ config BATTERY_IPAQ_MICRO
 	  Choose this option if you want to monitor battery status on
 	  Compaq/HP iPAQ h3100 and h3600.
 
+config MTK_REVERSE_CHG_ENABLE
+	bool "MTK_REVERSE_CHG_ENABLE"
+	default n
+	help
+		reverse charger enable if Y.
+
 config BATTERY_WM97XX
 	bool "WM97xx generic battery driver"
 	depends on TOUCHSCREEN_WM97XX=y
@@ -630,7 +636,8 @@ config BATTERY_GOLDFISH
 
 config BATTERY_RT5033
 	tristate "RT5033 fuel gauge support"
-	depends on MFD_RT5033
+	depends on I2C
+	select REGMAP_I2C
 	help
 	  This adds support for battery fuel gauge in Richtek RT5033 PMIC.
 	  The fuelgauge calculates and determines the battery state of charge
