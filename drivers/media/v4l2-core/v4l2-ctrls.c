@@ -1085,6 +1085,7 @@ const char *v4l2_ctrl_get_name(u32 id)
 	case V4L2_CID_MPEG_MTK_GOLDEN_PATH:	return "Video golden path";
 	case V4L2_CID_MPEG_MTK_SET_WAIT_KEY_FRAME: return "Wait key frame";
 	case V4L2_CID_MPEG_MTK_OPERATING_RATE: return "Vdec Operating Rate";
+	case V4L2_CID_MPEG_MTK_REAL_TIME_PRIORITY: return "Vdec Realtime Priority";
 	case V4L2_CID_MPEG_MTK_ASPECT_RATIO:	return "Video aspect ratio";
 	case V4L2_CID_MPEG_MTK_SEC_DECODE:	return "Video Sec Decode path";
 	case V4L2_CID_MPEG_MTK_SEC_ENCODE:	return "Video Sec Encode path";
@@ -1100,6 +1101,7 @@ const char *v4l2_ctrl_get_name(u32 id)
 	case V4L2_CID_MPEG_MTK_ENCODE_RC_B_FRAME_QP:
 		return "B-Frame QP Value";
 	case V4L2_CID_MPEG_MTK_LOG:	return "Video Log";
+	case V4L2_CID_MPEG_MTK_GET_LOG:	return "Get Video Log";
 	default:
 		return NULL;
 	}
@@ -1126,6 +1128,7 @@ void v4l2_ctrl_fill(u32 id, const char **name, enum v4l2_ctrl_type *type,
 	case V4L2_CID_MPEG_MTK_FIXED_MAX_FRAME_BUFFER:
 	case V4L2_CID_MPEG_MTK_SET_WAIT_KEY_FRAME:
 	case V4L2_CID_MPEG_MTK_OPERATING_RATE:
+	case V4L2_CID_MPEG_MTK_REAL_TIME_PRIORITY:
 	case V4L2_CID_MPEG_MTK_SEC_DECODE:
 	case V4L2_CID_MPEG_MTK_SEC_ENCODE:
 	case V4L2_CID_MPEG_MTK_QUEUED_FRAMEBUF_COUNT:
@@ -1137,6 +1140,13 @@ void v4l2_ctrl_fill(u32 id, const char **name, enum v4l2_ctrl_type *type,
 	case V4L2_CID_MPEG_MTK_LOG:
 		*type = V4L2_CTRL_TYPE_STRING;
 		*flags |= V4L2_CTRL_FLAG_WRITE_ONLY;
+		break;
+	case V4L2_CID_MPEG_MTK_GET_LOG:
+		*type = V4L2_CTRL_TYPE_STRING;
+		*flags |= V4L2_CTRL_FLAG_READ_ONLY | V4L2_CTRL_FLAG_VOLATILE;
+		*min = 0;
+		*max = 1024;
+		*step = 1;
 		break;
 	case V4L2_CID_AUDIO_MUTE:
 	case V4L2_CID_AUDIO_LOUDNESS:
@@ -2057,7 +2067,6 @@ void v4l2_ctrl_handler_free(struct v4l2_ctrl_handler *hdl)
 	kvfree(hdl->buckets);
 	hdl->buckets = NULL;
 	hdl->cached = NULL;
-	hdl->error = 0;
 	mutex_unlock(hdl->lock);
 	mutex_destroy(&hdl->_lock);
 }
@@ -2672,14 +2681,15 @@ EXPORT_SYMBOL(v4l2_ctrl_activate);
 
    Just call this and the framework will block any attempts to change
    these controls. */
-void v4l2_ctrl_grab(struct v4l2_ctrl *ctrl, bool grabbed)
+void __v4l2_ctrl_grab(struct v4l2_ctrl *ctrl, bool grabbed)
 {
 	bool old;
 
 	if (ctrl == NULL)
 		return;
 
-	v4l2_ctrl_lock(ctrl);
+	lockdep_assert_held(ctrl->handler->lock);
+
 	if (grabbed)
 		/* set V4L2_CTRL_FLAG_GRABBED */
 		old = test_and_set_bit(1, &ctrl->flags);
@@ -2688,9 +2698,8 @@ void v4l2_ctrl_grab(struct v4l2_ctrl *ctrl, bool grabbed)
 		old = test_and_clear_bit(1, &ctrl->flags);
 	if (old != grabbed)
 		send_event(NULL, ctrl, V4L2_EVENT_CTRL_CH_FLAGS);
-	v4l2_ctrl_unlock(ctrl);
 }
-EXPORT_SYMBOL(v4l2_ctrl_grab);
+EXPORT_SYMBOL(__v4l2_ctrl_grab);
 
 /* Log the control name and value */
 static void log_ctrl(const struct v4l2_ctrl *ctrl,

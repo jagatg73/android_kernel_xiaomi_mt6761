@@ -1296,8 +1296,7 @@ int primary_display_get_debug_state(char *stringbuf, int buf_len)
 	active_cfg = primary_display_get_current_cfg_id();
 #endif
 	/* print HRT table */
-	//copy_hrt_bound_table(0, hrt_table, active_cfg);
-	copy_hrt_bound_table(0, hrt_table);
+	copy_hrt_bound_table(0, hrt_table, active_cfg);
 	len += scnprintf(stringbuf + len, buf_len - len, "|HRT table=[");
 	for (i = 0; i < HRT_LEVEL_NUM-1; i++)
 		len += scnprintf(stringbuf + len, buf_len - len, "%d, ",
@@ -3438,18 +3437,17 @@ static int primary_display_cmdq_dump(uint64_t engineFlag, int level)
 	return 0;
 }
 
-unsigned int cmdqDdpClockOn(uint64_t engineFlag)
+s32 cmdqDdpClockOn(u64 engineFlag)
 {
 	return 0;
 }
 
-unsigned int cmdqDdpClockOff(uint64_t engineFlag)
+s32 cmdqDdpClockOff(u64 engineFlag)
 {
 	return 0;
 }
 
-unsigned int
-cmdqDdpDumpInfo(uint64_t engineFlag, int level)
+s32 cmdqDdpDumpInfo(u64 engineFlag, int level)
 {
 	DISPINFO("cmdq timeout:%llu\n", engineFlag);
 	/* Invoke all session cmdq dump callback */
@@ -3458,7 +3456,7 @@ cmdqDdpDumpInfo(uint64_t engineFlag, int level)
 	return 0;
 }
 
-unsigned int cmdqDdpResetEng(uint64_t engineFlag)
+s32 cmdqDdpResetEng(u64 engineFlag)
 {
 	return 0;
 }
@@ -4207,13 +4205,15 @@ int primary_display_init(char *lcm_name, unsigned int lcm_fps,
 	dvfs_last_ovl_req = 0;
 #endif
 #ifdef CONFIG_MTK_MT6382_BDG
-	if (is_lcm_inited) {
-		disp_pm_qos_update_mmclk(559);
-		bdg_register_init();
-		set_mt6382_init(1);
-		set_deskew_status(1);
-	} else
-		set_mt6382_init(0);
+	if (bdg_is_bdg_connected() == 1) {
+		if (is_lcm_inited) {
+			disp_pm_qos_update_mmclk(559);
+			bdg_register_init();
+			set_mt6382_init(1);
+			set_deskew_status(1);
+		} else
+			set_mt6382_init(0);
+	}
 #endif
 
 	init_cmdq_slots(&(pgc->ovl_config_time), 3, 0);
@@ -4296,10 +4296,10 @@ int primary_display_init(char *lcm_name, unsigned int lcm_fps,
 	/* Part2: CMDQ */
 	if (use_cmdq) {
 		ret = cmdqCoreRegisterCB(CMDQ_GROUP_DISP,
-					 (CmdqClockOnCB)cmdqDdpClockOn,
-					 (CmdqDumpInfoCB)cmdqDdpDumpInfo,
-					 (CmdqResetEngCB)cmdqDdpResetEng,
-					 (CmdqClockOffCB)cmdqDdpClockOff);
+					 cmdqDdpClockOn,
+					 cmdqDdpDumpInfo,
+					 cmdqDdpResetEng,
+					 cmdqDdpClockOff);
 		if (ret) {
 			DISP_PR_ERR("cmdqCoreRegisterCB failed, ret=%d\n", ret);
 			ret = DISP_STATUS_ERROR;
@@ -5128,6 +5128,8 @@ int suspend_to_full_roi(void)
 	return ret;
 }
 
+static unsigned int last_bl_level;
+
 int primary_display_suspend(void)
 {
 	enum DISP_STATUS ret = DISP_STATUS_OK;
@@ -5311,6 +5313,8 @@ done:
 	prim_disp_request_hrt_bw(HRT_BW_UNREQ,
 			DDP_SCENARIO_PRIMARY_DISP, __func__, active_cfg);
 #endif
+	/* The LCM backlight state is unknown after resume */
+	last_bl_level = UINT_MAX;
 	primary_set_state(DISP_SLEPT);
 
 	if (primary_display_get_power_mode_nolock() == DOZE_SUSPEND)
@@ -8869,7 +8873,6 @@ int primary_display_hbm_wait(bool en)
 
 int primary_display_setbacklight_nolock(unsigned int level)
 {
-	static unsigned int last_level;
 
 	DISPFUNC();
 	if (disp_helper_get_stage() != DISP_HELPER_STAGE_NORMAL) {
@@ -8878,7 +8881,7 @@ int primary_display_setbacklight_nolock(unsigned int level)
 		return 0;
 	}
 
-	if (last_level == level)
+	if (last_bl_level == level)
 		return 0;
 
 	mmprofile_log_ex(ddp_mmp_get_events()->primary_set_bl,
@@ -8901,7 +8904,7 @@ int primary_display_setbacklight_nolock(unsigned int level)
 		} else {
 			_set_backlight_by_cpu(level);
 		}
-		last_level = level;
+		last_bl_level = level;
 	}
 
 	mmprofile_log_ex(ddp_mmp_get_events()->primary_set_bl,

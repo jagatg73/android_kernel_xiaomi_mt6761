@@ -3101,18 +3101,17 @@ static int _disp_primary_path_check_trigger_od(void *data)
 	return 0;
 }
 
-unsigned int cmdqDdpClockOn(uint64_t engineFlag)
+s32 cmdqDdpClockOn(u64 engineFlag)
 {
 	return 0;
 }
 
-unsigned int cmdqDdpClockOff(uint64_t engineFlag)
+s32 cmdqDdpClockOff(u64 engineFlag)
 {
 	return 0;
 }
 
-unsigned int cmdqDdpDumpInfo(uint64_t engineFlag, char *pOutBuf,
-	unsigned int bufSize)
+s32 cmdqDdpDumpInfo(u64 engineFlag, int level)
 {
 	DISPERR("cmdq timeout:%llu\n", engineFlag);
 	primary_display_diagnose();
@@ -3125,7 +3124,7 @@ unsigned int cmdqDdpDumpInfo(uint64_t engineFlag, char *pOutBuf,
 	return 0;
 }
 
-unsigned int cmdqDdpResetEng(uint64_t engineFlag)
+s32 cmdqDdpResetEng(u64 engineFlag)
 {
 	return 0;
 }
@@ -3389,37 +3388,6 @@ static int _ovl_fence_release_callback(unsigned long userdata)
 			dvfs_last_ovl_req);
 #endif
 	_primary_path_unlock(__func__);
-
-	/* check last ovl status: should be idle when config */
-	if (primary_display_is_video_mode() &&
-		!primary_display_is_decouple_mode()) {
-		unsigned int status;
-
-		cmdqBackupReadSlot(pgc->ovl_status_info, 0, &status);
-#ifdef DEBUG_OVL_CONFIG_TIME
-		unsigned int time_event = 0;
-		unsigned int time_event1 = 0;
-		unsigned int time_event2 = 0;
-
-		cmdqBackupReadSlot(pgc->ovl_config_time, 0, &time_event);
-		cmdqBackupReadSlot(pgc->ovl_config_time, 1, &time_event1);
-		cmdqBackupReadSlot(pgc->ovl_config_time, 2, &time_event2);
-		DISPMSG(
-			"ovl config time_event %d time_event1 %d time_event2 %d time1_diff  %d  time2_diff %d\n",
-			time_event, time_event1, time_event2,
-			time_event1 - time_event, time_event2 - time_event1);
-#endif
-		if (status & 0x1) {
-			/* ovl is not idle !! */
-			DISPERR("disp ovl status error!! stat=0x%x\n",
-			status);
-			/* disp_aee_print("ovl_stat 0x%x\n", status); */
-			mmprofile_log_ex(ddp_mmp_get_events()->primary_error,
-					 MMPROFILE_FLAG_PULSE, status, 0);
-			primary_display_diagnose();
-			ret = -1;
-		}
-	}
 
 	for (i = 0; i < PRIMARY_SESSION_INPUT_LAYER_COUNT; i++) {
 		int fence_idx = 0;
@@ -3918,10 +3886,10 @@ int primary_display_init(char *lcm_name, unsigned int lcm_fps,
 	/* Part2: CMDQ */
 	if (use_cmdq) {
 		ret = cmdqCoreRegisterCB(CMDQ_GROUP_DISP,
-			(CmdqClockOnCB)cmdqDdpClockOn,
-			(CmdqDumpInfoCB)cmdqDdpDumpInfo,
-			(CmdqResetEngCB)cmdqDdpResetEng,
-			(CmdqClockOffCB)cmdqDdpClockOff);
+			cmdqDdpClockOn,
+			cmdqDdpDumpInfo,
+			cmdqDdpResetEng,
+			cmdqDdpClockOff);
 		if (ret) {
 			DISPERR("cmdqCoreRegisterCB failed, ret=%d\n", ret);
 			ret = DISP_STATUS_ERROR;
@@ -4236,7 +4204,7 @@ int primary_display_init(char *lcm_name, unsigned int lcm_fps,
 done:
 	DISPDBG("init and hold wakelock...\n");
 	pri_wk_lock = wakeup_source_register(NULL, "pri_disp_wakelock");
-	__pm_stay_awake(pri_wk_lock);
+	lock_primary_wake_lock(1);
 
 	if (disp_helper_get_stage() != DISP_HELPER_STAGE_NORMAL)
 		primary_display_diagnose();
@@ -4701,6 +4669,8 @@ int suspend_to_full_roi(void)
 	return ret;
 }
 
+static unsigned int last_bl_level;
+
 int primary_display_suspend(void)
 {
 	enum DISP_STATUS ret = DISP_STATUS_OK;
@@ -4893,6 +4863,8 @@ int primary_display_suspend(void)
 		bdg_common_deinit(DISP_BDG_DSI0, NULL);
 
 done:
+	/* The LCM backlight state is unknown after resume */
+	last_bl_level = UINT_MAX;
 	primary_set_state(DISP_SLEPT);
 
 	if (primary_display_get_power_mode_nolock() == DOZE_SUSPEND)
@@ -8391,7 +8363,6 @@ int primary_display_hbm_wait(bool en)
 
 int primary_display_setbacklight_nolock(unsigned int level)
 {
-	static unsigned int last_level;
 
 	DISPFUNC();
 	if (disp_helper_get_stage() != DISP_HELPER_STAGE_NORMAL) {
@@ -8400,7 +8371,7 @@ int primary_display_setbacklight_nolock(unsigned int level)
 		return 0;
 	}
 
-	if (last_level == level)
+	if (last_bl_level == level)
 		return 0;
 
 	mmprofile_log_ex(ddp_mmp_get_events()->primary_set_bl,
@@ -8423,7 +8394,7 @@ int primary_display_setbacklight_nolock(unsigned int level)
 		} else {
 			_set_backlight_by_cpu(level);
 		}
-		last_level = level;
+		last_bl_level = level;
 	}
 
 	mmprofile_log_ex(ddp_mmp_get_events()->primary_set_bl,

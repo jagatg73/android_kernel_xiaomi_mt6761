@@ -42,6 +42,7 @@
 #include "disp_drv_log.h"
 #include "disp_lcm.h"
 #include "mtkfb.h"
+#include "mtkfb_idle_state.h"
 #include "mtkfb_console.h"
 #include "mtkfb_fence.h"
 #include "mtkfb_info.h"
@@ -168,7 +169,6 @@ char mtkfb_lcm_name[256] = { 0 };
 	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
 struct fb_info *ext_mtkfb_fb;
 unsigned long ext_fb_pa;
-
 unsigned int ext_lcd_fps = 6000;
 char ext_mtkfb_lcm_name[256] = { 0 };
 #endif
@@ -329,7 +329,7 @@ static int mtkfb_blank(int blank_mode, struct fb_info *info)
 	return 0;
 }
 
-int mtkfb_set_backlight_level(unsigned int level)
+int mtkfb_set_backlight_level(int level, int div)
 {
 	MTKFB_FUNC();
 	DISPDBG("mtkfb_set_backlight_level:%d Start\n",
@@ -2665,6 +2665,7 @@ static int mtkfb_probe(struct platform_device *pdev)
 		goto cleanup;
 	}
 	DISPMSG("register_framebuffer done\n");
+	mtkfb_idle_state_init(fbi->dev);
 
 #if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) && \
 	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
@@ -2747,6 +2748,8 @@ static void mtkfb_shutdown(struct platform_device *pdev)
 	else
 		msleep(2 * 100000 / lcd_fps);	/* Delay 2 frames. */
 
+	g_idle_skip = 0;
+	g_idle_skip_trigger = 0;
 	if (primary_display_is_sleepd()) {
 		MTKFB_LOG("mtkfb has been power off\n");
 		return;

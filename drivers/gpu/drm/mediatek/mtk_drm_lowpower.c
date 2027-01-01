@@ -203,6 +203,7 @@ void mtk_drm_idlemgr_kick(const char *source, struct drm_crtc *crtc,
 			atomic_set(&mtk_crtc->esd_ctx->target_time, 0);
 		mtk_drm_idlemgr_leave_idle_nolock(crtc);
 		idlemgr_ctx->is_idle = 0;
+		mtk_drm_idle_state_notify(crtc);
 
 		/* wake up idlemgr process to monitor next idle state */
 		wake_up_interruptible(&idlemgr->idlemgr_wq);
@@ -414,6 +415,7 @@ static int mtk_drm_idlemgr_monitor_thread(void *data)
 			if (!vblank || atomic_read(&vblank->refcount) == 0) {
 				mtk_drm_idlemgr_enter_idle_nolock(crtc);
 				idlemgr_ctx->is_idle = 1;
+				mtk_drm_idle_state_notify(crtc);
 				idlemgr_ctx->idle_vblank_check_internal = 0;
 				if (mtk_crtc->esd_ctx) {
 					atomic_set(&mtk_crtc->esd_ctx->target_time, 1);
@@ -439,13 +441,13 @@ static int mtk_drm_idlemgr_monitor_thread(void *data)
 
 int mtk_drm_idlemgr_init(struct drm_crtc *crtc, int index)
 {
+#define LEN 50
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_drm_idlemgr *idlemgr =
 		kzalloc(sizeof(struct mtk_drm_idlemgr), GFP_KERNEL);
 	struct mtk_drm_idlemgr_context *idlemgr_ctx =
 		kzalloc(sizeof(struct mtk_drm_idlemgr_context), GFP_KERNEL);
-	const int len = 50;
-	char name[len];
+	char name[LEN];
 
 	if (!idlemgr) {
 		DDPPR_ERR("struct mtk_drm_idlemgr allocate fail\n");
@@ -470,7 +472,7 @@ int mtk_drm_idlemgr_init(struct drm_crtc *crtc, int index)
 	idlemgr_ctx->idle_check_interval = 50;
 	idlemgr_ctx->idle_vblank_check_internal = 0;
 
-	snprintf(name, len, "mtk_drm_disp_idlemgr-%d", index);
+	snprintf(name, LEN, "mtk_drm_disp_idlemgr-%d", index);
 	idlemgr->idlemgr_task =
 		kthread_create(mtk_drm_idlemgr_monitor_thread, crtc, name);
 	init_waitqueue_head(&idlemgr->idlemgr_wq);
@@ -595,6 +597,10 @@ static void mtk_drm_idlemgr_enable_crtc(struct drm_crtc *crtc)
 	/* 8. Set QOS BW */
 	for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j)
 		mtk_ddp_comp_io_cmd(comp, NULL, PMQOS_SET_BW, NULL);
+	if (mtk_crtc->is_dual_pipe) {
+		for_each_comp_in_dual_pipe(comp, mtk_crtc, i, j)
+			mtk_ddp_comp_io_cmd(comp, NULL, PMQOS_SET_BW, NULL);
+	}
 
 	/* 9. restore HRT BW */
 #ifdef MTK_FB_MMDVFS_SUPPORT

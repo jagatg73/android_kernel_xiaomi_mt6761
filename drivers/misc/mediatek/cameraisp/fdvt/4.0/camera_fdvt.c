@@ -541,8 +541,11 @@ static inline void FD_Prepare_Enable_ccf_clock(void)
 {
 	int ret;
 
-	/* smi_bus_enable(SMI_LARB_IMGSYS1, "camera_fdvt"); */
+#if (MTK_FD_LARB == 2)
 	smi_bus_prepare_enable(SMI_LARB2, "camera_fdvt");
+#else
+	smi_bus_prepare_enable(SMI_LARB5, "camera_fdvt");
+#endif
 
 	ret = clk_prepare_enable(fd_clk.CG_IMGSYS_FDVT);
 	if (ret)
@@ -554,8 +557,11 @@ static inline void FD_Prepare_Enable_ccf_clock(void)
 static inline void FD_Disable_Unprepare_ccf_clock(void)
 {
 	clk_disable_unprepare(fd_clk.CG_IMGSYS_FDVT);
-	/* smi_bus_disable(SMI_LARB_IMGSYS1, "camera_fdvt"); */
+#if (MTK_FD_LARB == 2)
 	smi_bus_disable_unprepare(SMI_LARB2, "camera_fdvt");
+#else
+	smi_bus_disable_unprepare(SMI_LARB5, "camera_fdvt");
+#endif
 }
 #endif
 #endif
@@ -768,8 +774,8 @@ void FDVT_DUMPREG(void)
 
 	LOG_INF("FDVT REG:\n ********************\n");
 
-	/* for(u4Index = 0; u4Index < 0x180; u4Index += 4) { */
-	for (u4Index = 0x0; u4Index < FDVT_MAX_OFFSET; u4Index += 4) {
+	for (u4Index = 0; u4Index < 0x180; u4Index += 4) {
+	/* for (u4Index = 0x158; u4Index < 0x180; u4Index += 4) {*/
 		u4RegValue = ioread32((void *)(FDVT_ADDR + u4Index));
 		LOG_INF("+0x%x 0x%x\n", u4Index, u4RegValue);
 	}

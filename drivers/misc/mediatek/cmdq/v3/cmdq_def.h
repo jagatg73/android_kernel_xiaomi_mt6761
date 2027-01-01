@@ -62,11 +62,7 @@
 #define CMDQ_MAX_ERROR_COUNT            (2)
 #define CMDQ_MAX_RETRY_COUNT            (1)
 /* ram optimization related configuration */
-#ifdef CONFIG_MTK_GMO_RAM_OPTIMIZE
 #define CMDQ_MAX_RECORD_COUNT           (64)
-#else
-#define CMDQ_MAX_RECORD_COUNT           (128)
-#endif
 
 #define CMDQ_INITIAL_CMD_BLOCK_SIZE     (PAGE_SIZE)
 /* instruction is 64-bit */
@@ -477,10 +473,6 @@ struct cmdqSecDataStruct {
 
 	/*iommu_sec_id*/
 	int32_t sec_id;
-#ifdef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
-	/* tablet use */
-	uint32_t secMode;
-#endif
 };
 
 struct cmdq_v3_replace_struct {

@@ -97,6 +97,16 @@ enum DISP_MODULE_ENUM m4u_port_to_module(int port)
 	return DISP_MODULE_UNKNOWN;
 }
 
+#if defined(CONFIG_MTK_M4U)
+static enum m4u_callback_ret_t disp_m4u_fault_callback(int port,
+	unsigned int mva, void *data)
+{
+	disp_m4u_callback(port, mva, data);
+
+	return M4U_CALLBACK_HANDLED;
+}
+#endif
+
 void disp_m4u_init(void)
 {
 	unsigned int i;
@@ -108,7 +118,7 @@ void disp_m4u_init(void)
 		for (i = 0; i < ARRAY_SIZE(module_to_m4u_port_mapping); i++) {
 			m4u_register_fault_callback(
 				module_to_m4u_port_mapping[i].port,
-				(m4u_fault_callback_t *)disp_m4u_callback, 0);
+				disp_m4u_fault_callback, 0);
 		}
 #endif
 	} else {
@@ -244,7 +254,7 @@ struct ion_handle *disp_ion_alloc(struct ion_client *client,
 	return disp_handle;
 }
 
-int *disp_aosp_ion_alloc(unsigned int heap_id_mask,
+int disp_aosp_ion_alloc(unsigned int heap_id_mask,
 				  unsigned int size)
 {
 	int fd = -1;
@@ -541,7 +551,11 @@ int disp_hal_allocate_framebuffer(phys_addr_t pa_start, phys_addr_t pa_end,
 		struct m4u_client_t *client;
 		struct sg_table *sg_table = &table;
 
-		sg_alloc_table(sg_table, 1, GFP_KERNEL);
+		ret = sg_alloc_table(sg_table, 1, GFP_KERNEL);
+		if (ret) {
+			DISP_PR_ERR("allocate sg table failed: %d\n", ret);
+			return ret;
+		}
 
 		sg_dma_address(sg_table->sgl) = pa_start;
 		sg_dma_len(sg_table->sgl) = (pa_end - pa_start + 1);
